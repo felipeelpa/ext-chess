@@ -31,6 +31,7 @@ Analisa a partida no Chess.com com o Stockfish, dentro do seu navegador, e mostr
 • Barra de avaliação: mostra quem está na frente, em peões
 • Destaque das peças atacadas, com ou sem defesa
 • Jogada automática opcional, com ritmo, agressividade e nível (rating) ajustáveis
+• Livro de aberturas e erros calibrados com partidas reais do Chess.com, por tipo de partida (bullet, blitz, rápida, diária) e por rating
 • Precisão da partida, calculada ao final
 • Disponível em 7 idiomas: inglês, chinês, russo, português, espanhol, francês e italiano
 
@@ -63,6 +64,7 @@ It analyzes your game on Chess.com with Stockfish, inside your browser, and draw
 • Evaluation bar showing who is ahead, in pawns
 • Highlights pieces that are attacked, defended or not
 • Optional auto-play, with adjustable pace, aggressiveness and rating level
+• Opening book and error rates calibrated on real Chess.com games, by game type (bullet, blitz, rapid, daily) and rating
 • Game accuracy, calculated at the end
 • Available in 7 languages: English, Chinese, Russian, Portuguese, Spanish, French and Italian
 
@@ -95,6 +97,7 @@ Independent extension, not affiliated with Chess.com. "Chess.com" is a trademark
 • 评估条：以兵为单位显示谁占优势
 • 标出受攻击的棋子，并区分有无保护
 • 可选的自动走棋，节奏、进攻倾向和等级分水平均可调整
+• 开局库和失误率根据 Chess.com 真实对局校准，按对局类型（超快棋、闪电战、快棋、每日棋）和等级分区分
 • 对局结束后计算准确率
 • 支持 7 种语言：英语、中文、俄语、葡萄牙语、西班牙语、法语和意大利语
 
@@ -127,6 +130,7 @@ Independent extension, not affiliated with Chess.com. "Chess.com" is a trademark
 • Шкала оценки: показывает, кто впереди, в пешках
 • Подсветка фигур под ударом — с защитой и без неё
 • Необязательный автоход с настраиваемым темпом, агрессивностью и уровнем (рейтингом)
+• Дебютная книга и частота ошибок откалиброваны по реальным партиям Chess.com — по типу партии (пуля, блиц, рапид, по переписке) и рейтингу
 • Точность партии, рассчитывается по её окончании
 • Доступно на 7 языках: английский, китайский, русский, португальский, испанский, французский и итальянский
 
@@ -159,6 +163,7 @@ Analiza tu partida en Chess.com con Stockfish, dentro de tu navegador, y dibuja 
 • Barra de evaluación que muestra quién va por delante, en peones
 • Resalta las piezas atacadas, con o sin defensa
 • Juego automático opcional, con ritmo, agresividad y nivel (rating) ajustables
+• Libro de aperturas y errores calibrados con partidas reales de Chess.com, por tipo de partida (bala, blitz, rápida, diaria) y por rating
 • Precisión de la partida, calculada al final
 • Disponible en 7 idiomas: inglés, chino, ruso, portugués, español, francés e italiano
 
@@ -191,6 +196,7 @@ Elle analyse votre partie sur Chess.com avec Stockfish, directement dans votre n
 • Barre d'évaluation indiquant qui est devant, en pions
 • Mise en évidence des pièces attaquées, défendues ou non
 • Jeu automatique facultatif, avec rythme, agressivité et niveau (classement) réglables
+• Livre d'ouvertures et erreurs calibrés sur de vraies parties Chess.com, par type de partie (bullet, blitz, rapide, par correspondance) et par classement
 • Précision de la partie, calculée à la fin
 • Disponible en 7 langues : anglais, chinois, russe, portugais, espagnol, français et italien
 
@@ -223,6 +229,7 @@ Analizza la tua partita su Chess.com con Stockfish, direttamente nel browser, e 
 • Barra di valutazione che mostra chi è in vantaggio, in pedoni
 • Evidenzia i pezzi attaccati, difesi o non difesi
 • Gioco automatico facoltativo, con ritmo, aggressività e livello (rating) regolabili
+• Libro delle aperture ed errori calibrati su partite reali di Chess.com, per tipo di partita (bullet, blitz, rapid, giornaliera) e per rating
 • Precisione della partita, calcolata alla fine
 • Disponibile in 7 lingue: inglese, cinese, russo, portoghese, spagnolo, francese e italiano
 
