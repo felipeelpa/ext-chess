@@ -4,6 +4,7 @@ const { JSDOM } = require('jsdom');
 const SRC = process.argv[2];
 const code = fs.readFileSync(SRC + '\\content.js', 'utf8');
 const lite = fs.readFileSync(SRC + '\\chess-lite.js', 'utf8');
+const i18n = fs.readFileSync(SRC + '/i18n.js', 'utf8');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const live = new Set();
 const killAll = () => { for (const t of live) { clearTimeout(t); clearInterval(t); } live.clear(); };
@@ -39,7 +40,9 @@ async function load() {
       else if (cmd === 'clear') { clearTimeout(this.t.get(id)); clearInterval(this.t.get(id)); }
     }
   };
+  win.fetch = async () => ({ ok: false, json: async () => ({}) });
   win.eval(lite);
+  win.eval(i18n);
   win.eval(code);
   await sleep(1500);
   return win;
@@ -53,8 +56,6 @@ const st = win => {
     style: d.querySelector('#cpp-style-select').value,
     pace: d.querySelector('#cpp-pace-select').value,
     depth: d.querySelector('#cpp-depth-select').value,
-    n: d.querySelector('#cpp-marathon-n').value,
-    nmini: d.querySelector('#cpp-mini-mar-n').value,
   };
 };
 const setv = (win, sel, v) => { const e = win.document.querySelector(sel); e.value = v; e.dispatchEvent(new win.Event('change', { bubbles: true })); };
@@ -68,7 +69,6 @@ const setv = (win, sel, v) => { const e = win.document.querySelector(sel); e.val
   setv(w, '#cpp-style-select', 'defensive');
   setv(w, '#cpp-pace-select', 'fast');
   setv(w, '#cpp-depth-select', '7');
-  setv(w, '#cpp-marathon-n', '22');
   await sleep(100);
   killAll(); w.close();
   w = await load();
@@ -79,7 +79,6 @@ const setv = (win, sel, v) => { const e = win.document.querySelector(sel); e.val
   check('estilo volta', s.style === 'defensive', s.style);
   check('ritmo volta', s.pace === 'fast', s.pace);
   check('profundidade volta', s.depth === '7', s.depth);
-  check('quantidade da maratona volta', s.n === '22' && s.nmini === '22', s.n + '/' + s.nmini);
 
   w.document.querySelector('#cpp-mini-auto').click();           // volta para manual
   await sleep(100);
@@ -87,18 +86,6 @@ const setv = (win, sel, v) => { const e = win.document.querySelector(sel); e.val
   w = await load();
   s = st(w);
   check('manual volta manual', !s.auto && s.mini === 'Manual', JSON.stringify(s));
-  killAll(); w.close();
-  // maratona rodando em 3 de 7: depois de recarregar continua e mostra quantas faltam
-  store.cppSettings = Object.assign({}, store.cppSettings, { marathonOn: true, marathonTotal: 7, marathonDone: 3, marathonPending: false, autoMove: true });
-  w = await load(); s = st(w);
-  check('maratona rodando: mostra 4 restantes', s.n === '4' && s.nmini === '4', s.n + '/' + s.nmini);
-  check('maratona rodando: continua em play', store.cppSettings.marathonOn === true);
-  w.document.querySelector('#cpp-mini-mar-stop').click(); await sleep(100);
-  s = st(w);
-  check('parada: contador volta a 7', s.n === '7' && s.nmini === '7', s.n + '/' + s.nmini);
-  killAll(); w.close();
-  w = await load(); s = st(w);
-  check('depois de parar e recarregar: continua parada com 7', store.cppSettings.marathonOn === false && s.n === '7', JSON.stringify(store.cppSettings));
   killAll(); w.close();
   console.log(fail ? fail + ' falha(s)' : 'Tudo OK');
   process.exit(fail ? 1 : 0);

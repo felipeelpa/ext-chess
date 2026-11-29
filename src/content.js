@@ -182,8 +182,7 @@
         get defensive() { return tr('style.hint.defensive'); },
         get auto() { return tr('style.hint.auto'); }
     };
-    const DEFAULT_SETTINGS = { depth: 12, autoMove: false, pinned: true, pace: 'smart', humanMode: false, style: 'auto',
-        marathonOn: false, marathonTotal: 15, marathonDone: 0, marathonPending: false, marathonLastId: '' };
+    const DEFAULT_SETTINGS = { depth: 12, autoMove: false, pinned: true, pace: 'smart', humanMode: false, style: 'auto' };
     let settings = { ...DEFAULT_SETTINGS };
 
     function sanitizeSettings(s) {
@@ -195,12 +194,6 @@
         out.humanMode = !!out.humanMode;
         if (!PACE_OPTIONS.some(p => p.value === out.pace)) out.pace = DEFAULT_SETTINGS.pace;
         if (!STYLE_OPTIONS.some(p => p.value === out.style)) out.style = DEFAULT_SETTINGS.style;
-        out.marathonOn = !!out.marathonOn;
-        out.marathonTotal = Math.min(99, Math.max(1, parseInt(out.marathonTotal) || DEFAULT_SETTINGS.marathonTotal));
-        out.marathonDone = Math.min(out.marathonTotal, Math.max(0, parseInt(out.marathonDone) || 0));
-        out.marathonPending = !!out.marathonPending;
-        out.marathonLastId = String(out.marathonLastId || '');
-        if (!out.marathonOn) out.marathonPending = false;
         return out;
     }
 
@@ -741,8 +734,16 @@
                         lastPlan = { best: mateLine, orange: null, red: null, profile: errorProfile(currentRating()), rating: currentRating(), style: 'mate' };
                         lastBestMove = mateMove;
                     } else {
-                        lastPlan = engineBest ? planCandidates(engineBest) : null;
-                        lastBestMove = engineBest ? chooseMoveWithErrors(engineBest, currentRating(), Math.random, lastPlan) : null;
+                        // Abertura: setas e lance vêm do livro (os 3 mais jogados por esse rating); fora dele, do motor
+                        const top = engineBest && bookTop3(currentAnalysisFEN, currentRating());
+                        if (top) {
+                            const bp = bookPlan(top, currentRating());
+                            lastPlan = bp.plan;
+                            lastBestMove = bp.move;
+                        } else {
+                            lastPlan = engineBest ? planCandidates(engineBest) : null;
+                            lastBestMove = engineBest ? chooseMoveWithErrors(engineBest, currentRating(), Math.random, lastPlan) : null;
+                        }
                     }
                     // Setas = os mesmos três lances que a jogada automática pode jogar. Só aparecem
                     // aqui, no fim da busca: durante ela nada é redesenhado, para as sugestões não
@@ -839,15 +840,19 @@
     // ============= DESISTÊNCIA ("Modo humano", vale em qualquer ritmo) =============
     // Quando a posição está perdida de vez (ex.: entregou a dama sem compensação), uma pessoa
     // desiste em vez de continuar jogando. Critérios (todos juntos):
-    //  1) o motor aponta desvantagem de uns 5 peões ou mais (limite sorteado por partida);
-    //  2) o tabuleiro mostra perda real de material (pelo menos uma peça menor);
+    //  1) o motor aponta desvantagem de uns 8 peões ou mais (limite sorteado por partida) com perda real
+    //     de material no tabuleiro (pelo menos uma peça menor); ou o tabuleiro mostra mais de 5 pontos de
+    //     material a menos (dama ou torre e peça) com o motor apontando pelo menos 4,5 peões contra;
     //  3) a situação se confirma em 2 lances seguidos seus, ou é gravíssima (dama de graça).
     // Não depende da profundidade escolhida: a perda de material no tabuleiro (critério 2) já
     // impede desistir por causa de um placar errado do motor em profundidade baixa.
     // Com desvantagem de 5 peões a chance de virar o jogo é de cerca de 14% e, a partir de 9,
-    // de cerca de 3% (curva do Lichess, calibrada em partidas reais).
+    // de cerca de 3% (curva do Lichess, calibrada em partidas reais). Desistir com -5,6 e 3 pontos de
+    // material a menos foi cedo demais (testado numa partida real), por isso o limite subiu para -8.
     const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
     const RESIGN_MIN_MATERIAL = 3;          // diferença mínima de material (uma peça menor)
+    const RESIGN_BIG_MATERIAL = 5;          // mais que isso de material a menos (com o motor também contra) já basta
+    const RESIGN_BIG_MATERIAL_CP = -450;
     const RESIGN_IMMEDIATE_CP = -900;       // dama de graça: desiste sem esperar a confirmação
     const RESIGN_CONFIRMATIONS = 2;         // lances seguidos com a posição perdida
     const RESIGN_MATE_IN = 3;               // mate contra em até 3 lances
@@ -858,8 +863,8 @@
     let resignedThisGame = false;
     let resignStreak = 0;          // quantos lances seus seguidos já estavam perdidos
     let resignStreakFEN = '';      // posição já contada (para não contar duas vezes)
-    // Limite sorteado a cada partida (entre -4,5 e -6,5 peões) para não desistir sempre no mesmo ponto
-    function pickResignThreshold() { return -(450 + Math.floor(Math.random() * 200)); }
+    // Limite sorteado a cada partida (entre -8 e -10 peões) para não desistir sempre no mesmo ponto
+    function pickResignThreshold() { return -(800 + Math.floor(Math.random() * 200)); }
     let resignThresholdCp = pickResignThreshold();
 
     function resetResignState() {
@@ -894,7 +899,8 @@
         if (!ev || !best) return false;
         const userValue = userEvalValue();
         if (ev.type === 'mate') return userValue < 0 && Math.abs(ev.value) <= RESIGN_MATE_IN;
-        return userValue <= resignThresholdCp && materialDeficit(getBoardPosition()) >= RESIGN_MIN_MATERIAL;
+        const deficit = materialDeficit(getBoardPosition());
+        return (userValue <= resignThresholdCp && deficit >= RESIGN_MIN_MATERIAL) || (userValue <= RESIGN_BIG_MATERIAL_CP && deficit > RESIGN_BIG_MATERIAL);
     }
 
     // Atualiza a contagem de lances seguidos perdidos (chamado uma vez por posição analisada)
@@ -1244,6 +1250,12 @@
         if (s !== null && s > gameBaseClock) gameBaseClock = s;
     }
 
+    // Tipo de partida para o livro e para os erros: bullet, blitz, rapid ou daily (partida por correspondência).
+    function bookKind() {
+        if (location.href.includes('/game/daily/')) return 'daily';
+        return timeControlKind();
+    }
+
     function timeControlKind() {
         if (gameBaseClock <= 0) return 'blitz';        // não achou o relógio: assume blitz
         if (gameBaseClock < 180) return 'bullet';
@@ -1325,20 +1337,90 @@
     // candidatos do motor (imprecisão) e, mais raramente, um erro grave.
     // Colunas: rating, chance de imprecisão por lance, perda máxima da imprecisão (centipeões),
     // chance de erro grave por lance.
-    // Calibrada pela precisão média da partida (fórmula do Lichess; veja ferramentas/teste/calibra.js):
-    // rating 800 ≈ 62%, 1200 ≈ 75%, 1600 ≈ 84%, 2100 ≈ 91%, 2600 ≈ 95%. Quanto menor o rating, menor a precisão.
-    const ERROR_TABLE = [
-        [800, 0.75, 600, 0.12],
-        [1000, 0.65, 500, 0.09],
-        [1200, 0.55, 420, 0.065],
-        [1400, 0.45, 340, 0.045],
-        [1600, 0.36, 270, 0.03],
-        [1800, 0.29, 215, 0.02],
-        [2000, 0.24, 175, 0.015],
-        [2200, 0.18, 140, 0.01],
-        [2400, 0.13, 110, 0.005],
-        [2600, 0.08, 85, 0.002],
-        [2800, 0.04, 60, 0],
+    // Medida em partidas reais do Chess.com de cada tipo (100 partidas por faixa, lances 13 em diante, Stockfish 19 em profundidade 10;
+    // faixa sem partidas suficientes copia a de baixo; gerada por ferramentas/livro/tabela.mjs):
+    // [rating, chance de laranja quando não for vermelho, perda máx. do laranja (cp), chance de vermelho]. Verde = perda < 25 cp;
+    // laranja = 25 a 120 cp; vermelho = mais de 120 cp. 
+    // Uma tabela por tipo de partida (bullet, blitz, rápida, diária): cada uma medida só com partidas daquele tipo.
+    const ERROR_TABLES = { bullet: null, blitz: null, rapid: null, daily: null };
+    ERROR_TABLES.bullet = [
+        [800, 0.396, 120, 0.307],
+        [1000, 0.418, 120, 0.256],
+        [1200, 0.384, 120, 0.257],
+        [1400, 0.363, 120, 0.203],
+        [1600, 0.366, 120, 0.212],
+        [1800, 0.367, 120, 0.171],
+        [1950, 0.356, 120, 0.218],
+        [2100, 0.357, 120, 0.198],
+        [2250, 0.344, 120, 0.167],
+        [2400, 0.336, 120, 0.173],
+        [2500, 0.306, 120, 0.151],
+        [2600, 0.295, 120, 0.122],
+        [2700, 0.312, 120, 0.12],
+        [2800, 0.295, 120, 0.144],
+        [2900, 0.348, 120, 0.136],
+        [3000, 0.311, 120, 0.099],
+        [3100, 0.155, 120, 0.05],
+        [3200, 0, 0, 0]
+    ];
+    ERROR_TABLES.blitz = [
+        [800, 0.371, 120, 0.283],
+        [1000, 0.392, 120, 0.247],
+        [1200, 0.363, 120, 0.189],
+        [1400, 0.35, 120, 0.178],
+        [1600, 0.374, 120, 0.186],
+        [1800, 0.354, 120, 0.141],
+        [1950, 0.361, 120, 0.158],
+        [2100, 0.311, 120, 0.148],
+        [2250, 0.307, 120, 0.125],
+        [2400, 0.304, 120, 0.125],
+        [2500, 0.279, 120, 0.108],
+        [2600, 0.253, 120, 0.08],
+        [2700, 0.245, 120, 0.088],
+        [2800, 0.242, 120, 0.082],
+        [2900, 0.246, 120, 0.067],
+        [3000, 0.239, 120, 0.069],
+        [3100, 0.119, 120, 0.035],
+        [3200, 0, 0, 0]
+    ];
+    ERROR_TABLES.rapid = [
+        [800, 0.378, 120, 0.277],
+        [1000, 0.392, 120, 0.206],
+        [1200, 0.364, 120, 0.217],
+        [1400, 0.345, 120, 0.188],
+        [1600, 0.353, 120, 0.155],
+        [1800, 0.318, 120, 0.147],
+        [1950, 0.3, 120, 0.135],
+        [2100, 0.297, 120, 0.133],
+        [2250, 0.296, 120, 0.107],
+        [2400, 0.263, 120, 0.094],
+        [2500, 0.256, 120, 0.071],
+        [2600, 0.219, 120, 0.049],
+        [2700, 0.225, 120, 0.053],
+        [2800, 0.211, 120, 0.055],
+        [2900, 0.211, 120, 0.055],
+        [3000, 0.211, 120, 0.055],
+        [3100, 0.105, 120, 0.028],
+        [3200, 0, 0, 0]
+    ];
+    ERROR_TABLES.daily = [
+        [800, 0.398, 120, 0.294],
+        [1000, 0.384, 120, 0.218],
+        [1200, 0.343, 120, 0.16],
+        [1400, 0.327, 120, 0.143],
+        [1600, 0.302, 120, 0.11],
+        [1800, 0.274, 120, 0.097],
+        [1950, 0.206, 120, 0.056],
+        [2100, 0.224, 120, 0.045],
+        [2250, 0.206, 120, 0.06],
+        [2400, 0.203, 120, 0.027],
+        [2500, 0.203, 120, 0.027],
+        [2600, 0.203, 120, 0.027],
+        [2700, 0.203, 120, 0.027],
+        [2800, 0.203, 120, 0.027],
+        [2900, 0.203, 120, 0.027],
+        [3000, 0.203, 120, 0.027],
+        [3100, 0.102, 120, 0.013],
         [3200, 0, 0, 0]
     ];
     const MIN_INACCURACY_LOSS = 25;   // abaixo disso o lance é equivalente ao melhor
@@ -1346,7 +1428,7 @@
     const CANDIDATES_WITH_ERRORS = 8; // lances candidatos pedidos ao motor quando há erros
 
     function errorProfile(rating) {
-        const t = ERROR_TABLE;
+        const t = ERROR_TABLES[bookKind()];
         const row = (r) => ({ inaccuracy: r[1], maxLoss: r[2], blunder: r[3] });
         if (rating <= t[0][0]) return row(t[0]);
         if (rating >= t[t.length - 1][0]) return row(t[t.length - 1]);
@@ -1770,6 +1852,36 @@
             .map((l, slot) => l ? Object.assign({}, l, { slot }) : null);
     }
 
+    // Livro de aberturas por tipo de partida e rating (partidas reais do Chess.com): livro/<tipo>/<rating>.json = { posição: "lance:vezes ..." }.
+    // Carrega só a faixa em uso; sem arquivo ou sem a posição, devolve null e o motor decide.
+    const bookCache = {};   // chave 'tipo/faixa'
+    // Os 3 lances mais jogados nesta posição, [[lance, vezes], ...] (verde, laranja, vermelho), ou null
+    function bookTop3(fen, rating) {
+        const band = Object.values(DEPTH_RATINGS).reduce((a, b) => (Math.abs(b - rating) < Math.abs(a - rating) ? b : a));
+        const key = bookKind() + '/' + band;
+        if (!(key in bookCache)) {
+            bookCache[key] = null;
+            try {
+                fetch(chrome.runtime.getURL('livro/' + key + '.json')).then(r => r.json()).then(j => { bookCache[key] = j; }).catch(() => {});
+            } catch (e) { /* sem livro */ }
+        }
+        const e = bookCache[key] && bookCache[key][fen.split(' ').slice(0, 4).join(' ')];
+        return e ? e.split(' ').slice(0, 3).map(s => { const [m, n] = s.split(':'); return [m, +n]; }) : null;
+    }
+
+    // Plano no mesmo formato do planCandidates, mas com os lances do livro; o lance a jogar é sorteado
+    // entre os três pela frequência (o verde sai mais, o laranja menos, o vermelho raramente).
+    function bookPlan(top, rating, rng = Math.random) {
+        const line = (m) => currentLines.find(l => l && l.move === m) ||
+            { depth: analysisDepth, score: { type: 'cp', value: 0 }, moves: [m], move: m };
+        const slot = ([m]) => ({ move: m, loss: 0, line: line(m) });
+        const plan = { best: line(top[0][0]), orange: top[1] ? slot(top[1]) : null, red: top[2] ? slot(top[2]) : null,
+            profile: errorProfile(rating), rating, style: 'book' };
+        let r = rng() * top.reduce((s, o) => s + o[1], 0), move = top[0][0];
+        for (const [m, n] of top) { move = m; if ((r -= n) < 0) break; }
+        return { plan, move };
+    }
+
     // Escolhe o lance a jogar entre os do plano: normalmente o verde; no rating baixo, às vezes
     // o laranja (imprecisão) e, mais raramente, o vermelho (erro grave).
     function chooseMoveWithErrors(bestMove, rating = currentRating(), rng = Math.random, plan) {
@@ -1788,7 +1900,6 @@
 
         // Chance de imprecisão: menor na abertura e em lances óbvios, maior em posições difíceis
         let chance = profile.inaccuracy;
-        if (pieceCountAtAnalysis >= 30) chance *= 0.5;
         const complexity = computeComplexity(bestMove);
         chance *= complexity <= 0.25 ? 0.6 : complexity >= 0.75 ? 1.2 : 1;
 
@@ -1902,6 +2013,7 @@
     }
 
     function analyzePosition() {
+        bookTop3('', currentRating());   // começa a carregar o livro da faixa já na 1ª análise
         if (!isEngineReady) {
             // Tenta iniciar o motor se ainda não estiver pronto
             initStockfish();
@@ -2501,7 +2613,6 @@
             if (p && wasExpanded) { const b = p.querySelector('.cpp-minimize'); if (b) b.click(); }
             applySettings();
             syncSettingsUI();
-            syncMarathonUI();
             renderEvalBar();
             displayAnalysisLines();
         });
@@ -2540,12 +2651,6 @@
                 <span class="cpp-mini-score" id="cpp-mini-score">–</span>
                 <span class="cpp-mini-text" id="cpp-mini-text">${tr('u.waiting')}</span>
                 <button class="cpp-mini-btn" id="cpp-mini-auto" title="${tr('u.miniAutoTitle')}">${tr('u.manual')}</button>
-                <div class="cpp-mini-mar">
-                    <input type="number" id="cpp-mini-mar-n" class="cpp-marathon-n" min="1" max="99" value="15" title="${tr('u.gamesCount')}">
-                    <button class="cpp-mini-btn cpp-mini-play" id="cpp-mini-mar-btn" title="${tr('u.marStartTitle')}">▶</button>
-                    <button class="cpp-mini-btn cpp-mini-stop" id="cpp-mini-mar-stop" title="${tr('u.marStopTitle')}" disabled>■</button>
-                </div>
-                <span class="cpp-mini-hint" id="cpp-mini-mar-hint"></span>
             </div>
             <div class="cpp-content">
                 <!-- Análise do motor -->
@@ -2584,17 +2689,6 @@
                         </div>
                         <div class="cpp-setting-hint" id="cpp-human-hint">${tr('u.humanHint')}</div>
                     </div>
-                </div>
-
-                <!-- Maratona de partidas -->
-                <div class="cpp-review-section cpp-marathon-section">
-                    <div class="cpp-legend-title">${tr('u.marTitle')}</div>
-                    <div class="cpp-marathon-row">
-                        <label for="cpp-marathon-n">${tr('u.marQty')}</label>
-                        <input type="number" id="cpp-marathon-n" class="cpp-marathon-n" min="1" max="99" value="15">
-                    </div>
-                    <button class="cpp-review-btn" id="cpp-marathon-btn">${tr('u.marStart')}</button>
-                    <div class="cpp-setting-hint" id="cpp-marathon-hint"></div>
                 </div>
 
                 <!-- Precisão da partida -->
@@ -2744,34 +2838,8 @@
             rescheduleAutoMove();   // vale já para o lance que está esperando
         });
 
-        panel.querySelector('#cpp-marathon-btn').addEventListener('click', () => {
-            if (settings.marathonOn) stopMarathon(tr('m.stopped'));
-            else startMarathon(panel.querySelector('#cpp-marathon-n').value);
-        });
-
         panel.querySelector('#auto-move-cb').addEventListener('change', (e) => setAutoMove(e.target.checked));
         panel.querySelector('#cpp-mini-auto').addEventListener('click', () => setAutoMove(!settings.autoMove));
-        panel.querySelector('#cpp-mini-mar-btn').addEventListener('click', () => {
-            if (!settings.marathonOn) startMarathon(panel.querySelector('#cpp-mini-mar-n').value);
-        });
-        panel.querySelector('#cpp-mini-mar-stop').addEventListener('click', () => {
-            if (settings.marathonOn) stopMarathon(tr('m.stopped'));
-        });
-
-        // A quantidade escolhida também fica guardada (sem iniciar a maratona)
-        ['#cpp-marathon-n', '#cpp-mini-mar-n'].forEach(sel => {
-            const inp = panel.querySelector(sel);
-            if (!inp) return;
-            inp.addEventListener('change', () => {
-                if (settings.marathonOn) return;
-                const n = parseInt(inp.value);
-                if (!n) { syncSettingsUI(); return; }
-                settings.marathonTotal = Math.min(99, Math.max(1, n));
-                saveSettings();
-                syncSettingsUI();
-            });
-        });
-
         // Inicialização
         renderEvalBar();
         initStockfish();
@@ -2790,7 +2858,6 @@
         saveSettings();
         if (!autoMoveEnabled) {
             cancelPendingMove();
-            if (settings.marathonOn) { stopMarathon(tr('m.stoppedManual')); return; }
         } else if (!isAnalyzing) {
             // Se a posição atual já foi analisada, só agenda o lance; senão analisa
             if (!rescheduleAutoMove()) analyzePosition();
@@ -2831,7 +2898,6 @@
         if (humanCb) humanCb.checked = settings.humanMode;
         const paceHint = panel.querySelector('#cpp-pace-hint');
         if (paceHint) paceHint.textContent = PACE_HINTS[settings.pace] + tr('pace.suffix');
-        syncMarathonUI();
     }
 
     // Remove o painel e tudo que ele deixou rodando (intervalos, listeners, setas, estado).
@@ -3072,19 +3138,15 @@
     });
 
     // ============= INTERRUPTOR GERAL =============
-    // Desligada: tira o painel, para o motor, a maratona e a jogada automática; nada mais é clicado
+    // Desligada: tira o painel, para o motor e a jogada automática; nada mais é clicado
     // nem navegado até ligar de novo.
     function disableExtension() {
         extEnabled = false;
-        if (settings.marathonOn || settings.marathonPending || settings.autoMove) {
-            settings.marathonOn = false;
-            settings.marathonPending = false;
+        if (settings.autoMove) {
             settings.autoMove = false;
             saveSettings();
         }
         applySettings();
-        marathonStartAt = 0;
-        marathonPendingSince = 0;
         destroyPanel();
         try { if (stockfishWorker) stockfishWorker.terminate(); } catch (e) { /* ignora */ }
         stockfishWorker = null;
@@ -3352,96 +3414,6 @@
         runReview();
     }
 
-    // ============= MARATONA DE PARTIDAS =============
-    // Você escolhe quantas partidas. Ao fim de cada uma, a extensão começa a próxima sozinha
-    // (pausa curta e variável, como uma pessoa) e nunca aceita nem pede revanche.
-    // O estado fica salvo nas configurações, porque o site pode recarregar a página entre as partidas.
-    const REMATCH_RE = /revanche|rematch/;
-    let marathonOverTicks = 0;      // vezes seguidas em que o fim de partida foi visto
-    let marathonStartAt = 0;        // quando tentar começar a próxima
-    let marathonLastTry = 0;
-    let marathonPendingSince = 0;
-    let marathonLiveTicks = 0;      // vezes seguidas em que uma partida em andamento foi vista (sem id na URL)
-
-    function marathonLeft() { return Math.max(0, settings.marathonTotal - settings.marathonDone); }
-
-    function syncMarathonUI() {
-        const panel = document.getElementById('chess-position-panel');
-        if (!panel) return;
-        const btn = panel.querySelector('#cpp-marathon-btn');
-        const input = panel.querySelector('#cpp-marathon-n');
-        const hint = panel.querySelector('#cpp-marathon-hint');
-        if (btn) btn.textContent = settings.marathonOn ? tr('u.marStop') : tr('u.marStart');
-        const mBtn = panel.querySelector('#cpp-mini-mar-btn');
-        const mIn = panel.querySelector('#cpp-mini-mar-n');
-        const mHint = panel.querySelector('#cpp-mini-mar-hint');
-        const mStop = panel.querySelector('#cpp-mini-mar-stop');
-        if (mBtn) mBtn.disabled = settings.marathonOn;
-        if (mStop) mStop.disabled = !settings.marathonOn;
-        // Rodando: o campo mostra quantas partidas faltam; parada: volta ao número escolhido
-        const shownN = String(settings.marathonOn ? marathonLeft() : settings.marathonTotal);
-        if (mIn) { mIn.disabled = settings.marathonOn; if (settings.marathonOn || document.activeElement !== mIn) mIn.value = shownN; }
-        if (mHint) mHint.textContent = settings.marathonOn
-            ? (settings.marathonPending ? tr('m.miniPending', { l: marathonLeft() }) : tr('m.miniRunning', { l: marathonLeft(), c: Math.min(settings.marathonDone + 1, settings.marathonTotal), n: settings.marathonTotal }))
-            : (marathonMessage || '');
-        if (input) {
-            input.disabled = settings.marathonOn;
-            if (settings.marathonOn || document.activeElement !== input) input.value = shownN;
-        }
-        if (hint) {
-            if (settings.marathonOn) {
-                const n = settings.marathonDone + 1;
-                hint.textContent = settings.marathonPending
-                    ? tr('m.pending', { d: settings.marathonDone, n: settings.marathonTotal })
-                    : tr('m.playing', { c: Math.min(n, settings.marathonTotal), n: settings.marathonTotal, l: marathonLeft() });
-            } else {
-                hint.textContent = (marathonMessage ? marathonMessage + ' ' : '') +
-                    tr('m.intro');
-            }
-        }
-    }
-    let marathonMessage = '';
-
-    function startMarathon(raw) {
-        const n = Math.min(99, Math.max(1, parseInt(raw) || 0));
-        if (!n) return;
-        settings.marathonOn = true;
-        settings.marathonTotal = n;
-        settings.marathonDone = 0;
-        settings.marathonPending = false;
-        settings.marathonLastId = '';
-        settings.autoMove = true;   // sem jogada automática a maratona não anda
-        marathonMessage = '';
-        marathonOverTicks = 0;
-        marathonLiveTicks = 0;
-        marathonStartAt = 0;
-        marathonPendingSince = 0;
-        applySettings();
-        const id = getCurrentGameId();
-        if (gameIsOver()) {
-            // já está numa partida terminada: não conta, só parte para a próxima
-            settings.marathonLastId = id;
-            settings.marathonPending = true;
-            marathonStartAt = Date.now() + 2000;
-        }
-        saveSettings();
-        syncSettingsUI();
-        if (!gameIsOver() && !isAnalyzing) { if (!rescheduleAutoMove()) analyzePosition(); }
-    }
-
-    function stopMarathon(msg) {
-        settings.marathonOn = false;
-        settings.marathonPending = false;
-        settings.marathonDone = 0;   // parada (ou concluída): o contador volta ao número escolhido
-        settings.marathonLastId = '';
-        marathonMessage = msg || '';
-        marathonLiveTicks = 0;
-        marathonStartAt = 0;
-        marathonPendingSince = 0;
-        saveSettings();
-        syncSettingsUI();
-    }
-
     // Fim da partida: aparece o botão de revisão do site ou a janela de resultado
     function gameIsOver() {
         const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -3497,145 +3469,6 @@
         });
     }
     document.addEventListener('cpp-rate-test', showRateCard);   // teste manual: document.dispatchEvent(new Event('cpp-rate-test'))
-
-    // Pergunta ao próprio site se a partida acabou (true/false), ou null se não conseguir responder
-    async function siteGameFinished(id) {
-        for (const kind of ['live', 'daily']) {
-            try {
-                const r = await fetch(location.origin + '/callback/' + kind + '/game/' + id);
-                if (!r.ok) continue;
-                const j = await r.json();
-                if (j && j.game && typeof j.game.isFinished === 'boolean') return j.game.isFinished;
-            } catch (e) { /* tenta o próximo */ }
-        }
-        return null;
-    }
-    let marathonApiAt = 0, marathonApiBusy = false, marathonApi = { id: '', v: null };
-
-    // Botão visível pelo texto próprio (nunca "revanche"); prefere <button> a links
-    function findByOwnText(re) {
-        const list = Array.from(document.querySelectorAll('button, [role="button"], a'))
-            .filter(isSafeControl)
-            .filter(el => !el.closest('#chess-position-panel'))
-            .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
-            .filter(el => !REMATCH_RE.test(textOfControl(el)))
-            .filter(el => {   // links só se levarem a jogar; nunca artigos, perfis, notícias etc.
-                if (el.tagName !== 'A') return true;
-                const h = el.getAttribute('href') || '';
-                return h === '' || h === '#' || /^(https?:\/\/[^/]*chess\.com)?\/(play|game)\b/.test(h);
-            })
-            .filter(el => re.test((el.textContent || '').trim().toLowerCase().replace(/\s+/g, ' ')));
-        return list.find(el => el.tagName === 'BUTTON') || list[0] || null;
-    }
-
-    function findPlayButton() {
-        const byAttr = Array.from(document.querySelectorAll('[data-cy*="new-game-index-play"], [data-cy*="play-button"]'))
-            .find(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
-        return byAttr || findByOwnText(/^(jogar|play)( agora| now)?$/);
-    }
-
-    function tryStartNewGame() {
-        // Numa página de partida, só mexe se a janela de resultado estiver na tela (nunca no meio do jogo)
-        if (/\/game\//.test(location.href) && !gameIsOver()) return false;
-        const btn = findByOwnText(/^(novo|nova|new)\b.*\d+\s*(min|\||\+)/)     // "Novo 10 min" na janela de resultado
-            || findPlayButton()                                                // botão "Jogar" do lobby
-            || findByOwnText(/^(novo jogo|nova partida|new game)$/);           // aba "Novo jogo"
-        if (btn) { btn.click(); return true; }
-        // Passou muito tempo sem achar nada na partida terminada: vai para o lobby
-        if (marathonPendingSince && Date.now() - marathonPendingSince > 40000 && /\/game\//.test(location.href) && marathonApi.v === true) {
-            marathonPendingSince = Date.now();
-            location.assign(location.origin + '/play/online');
-        }
-        return false;
-    }
-
-    function marathonStep() {
-        if (!settings.marathonOn) return;
-        const now = Date.now();
-        const id = getCurrentGameId();
-
-        if (settings.marathonPending) {
-            // Partida nova aberta (outro número na endereço): segue o jogo
-            if (/\/game\/(?:live|daily)\/\d+/.test(location.href) && id !== settings.marathonLastId) {
-                settings.marathonPending = false;
-                marathonStartAt = 0;
-                marathonPendingSince = 0;
-                saveSettings();
-                syncMarathonUI();
-                return;
-            }
-            // Sem número da partida na URL (ex.: /play/online): a partida nova é a que aparece em andamento,
-            // com tabuleiro cheio, sem janela de resultado e sem botão de jogar (no lobby há tabuleiro de enfeite).
-            // Sem isto o estado "próxima partida" nunca saía e o contador não andava.
-            if (!/\/game\/(?:live|daily)\/\d+/.test(location.href)) {
-                if (!gameIsOver() && !findPlayButton() && Object.keys(getBoardPosition()).length >= 2) {
-                    if (++marathonLiveTicks >= 6) {   // ~3 s vendo a partida rodar
-                        marathonLiveTicks = 0;
-                        settings.marathonPending = false;
-                        marathonStartAt = 0;
-                        marathonPendingSince = 0;
-                        saveSettings();
-                        syncMarathonUI();
-                        return;
-                    }
-                } else marathonLiveTicks = 0;
-            }
-            // Numa partida já contada: só clica se o site confirmar que ela acabou (senão, o estado é velho)
-            if (/\/game\/(?:live|daily)\/\d+/.test(location.href)) {
-                if (now - marathonApiAt > 3000 && !marathonApiBusy) {
-                    marathonApiAt = now;
-                    marathonApiBusy = true;
-                    siteGameFinished(id).then(v => { marathonApiBusy = false; marathonApi = { id, v }; })
-                        .catch(() => { marathonApiBusy = false; });
-                }
-                if (marathonApi.id !== id) return;
-                if (marathonApi.v === false) {
-                    settings.marathonPending = false;
-                    marathonStartAt = 0;
-                    saveSettings();
-                    syncMarathonUI();
-                    return;
-                }
-            }
-            if (!marathonStartAt) marathonStartAt = now + 3000;
-            if (now < marathonStartAt || now - marathonLastTry < 2500) return;
-            marathonLastTry = now;
-            if (!marathonPendingSince) marathonPendingSince = now;
-            // clicou: espera o site abrir a partida antes de tentar de novo (evita clique duplo)
-            if (tryStartNewGame()) marathonStartAt = Date.now() + 12000;
-            return;
-        }
-
-        // Partida em andamento: vigia o fim (uma vez por partida)
-        // Com número na URL, cada partida é contada uma vez (id diferente do último contado). Sem número
-        // (/play/online), vale a janela de resultado: depois de contar, o estado "próxima partida" segura
-        // a contagem até a partida nova aparecer.
-        const numericId = /^\d+$/.test(id);
-        if (numericId && id === settings.marathonLastId) return;
-        // Quem manda é o site (isFinished); só sem resposta dele vale o botão de revisão
-        if (numericId && now - marathonApiAt > 3000 && !marathonApiBusy) {
-            marathonApiAt = now;
-            marathonApiBusy = true;
-            siteGameFinished(id).then(v => { marathonApiBusy = false; marathonApi = { id, v }; })
-                .catch(() => { marathonApiBusy = false; });
-        }
-        const answered = !numericId || marathonApi.id === id;   // sem resposta do site ainda: não decide
-        const over = answered && (!numericId || marathonApi.v !== false) && gameIsOver();   // a janela de resultado é obrigatória
-        if (!over) { marathonOverTicks = 0; return; }
-        if (++marathonOverTicks < 3) return;   // ~1,5 s vendo o fim, para não contar por engano
-        marathonOverTicks = 0;
-        settings.marathonLastId = id;
-        settings.marathonDone++;
-        if (marathonLeft() <= 0) {
-            stopMarathon(tr('m.finished', { n: settings.marathonTotal }));
-            return;
-        }
-        settings.marathonPending = true;
-        marathonStartAt = now + 5000 + Math.random() * 15000;   // pausa de 5 a 20 s, sem pressa
-        marathonPendingSince = 0;
-        saveSettings();
-        syncMarathonUI();
-    }
 
     // ============= EXIBIÇÃO AUTOMÁTICA =============
     function checkAndShowPanel() {
@@ -3714,7 +3547,6 @@
 
         checkDrawOffer();
         maybeAutoReview();
-        marathonStep();
         autoMoveWatchdog(fen);
         const dockedPanel = document.querySelector('#chess-position-panel.cpp-docked');
         if (holdingPiece) { /* peça na mão: não mexe na tela */ }
@@ -3773,7 +3605,6 @@
         lastWhiteEval = null;
         resetResignState();
         resetDrawState();
-        marathonOverTicks = 0;
         if (settings.depth === 0) {
             // a partida anterior pode demorar a aparecer no histórico: busca de novo logo e mais uma vez depois
             timers.setTimeout(() => refreshHistory(true), 1500);

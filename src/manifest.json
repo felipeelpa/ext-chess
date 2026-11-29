@@ -2,7 +2,7 @@
    "manifest_version": 3,
    "name": "__MSG_extName__",
    "default_locale": "en",
-   "version": "1.10.8",
+   "version": "1.11.0",
    "description": "__MSG_extDesc__",
    "action": {
       "default_icon": {
@@ -31,6 +31,6 @@
    "permissions": [ "storage" ],
    "web_accessible_resources": [ {
       "matches": [ "*://*.chess.com/*" ],
-      "resources": [ "stockfish.js", "icons/crown.png" ]
+      "resources": [ "stockfish.js", "icons/crown.png", "livro/*" ]
    } ]
 }

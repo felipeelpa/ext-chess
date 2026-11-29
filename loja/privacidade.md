@@ -14,7 +14,7 @@ de terceiros. Tudo roda no seu navegador.
 seu nome de usuário e os nomes dos jogadores exibidos na página. Isso serve só para calcular os melhores
 lances, o nível de jogo e a precisão da partida.
 
-**O que ela guarda.** Suas configurações (profundidade, ritmo, estilo, idioma, maratona) ficam no
+**O que ela guarda.** Suas configurações (profundidade, ritmo, estilo, idioma) ficam no
 armazenamento local do navegador (`chrome.storage.local`), no seu computador. Nada disso sai dele.
 
 **Com quem ela se comunica.** Apenas com o próprio Chess.com (`chess.com` e `api.chess.com`), para ler
@@ -40,7 +40,7 @@ third parties. Everything runs in your browser.
 the player names shown on the page. This is only used to calculate the best moves, the playing level and
 the game accuracy.
 
-**What it stores.** Your settings (depth, pace, style, language, marathon) are kept in the browser's local
+**What it stores.** Your settings (depth, pace, style, language) are kept in the browser's local
 storage (`chrome.storage.local`) on your computer. None of it leaves your computer.
 
 **Who it talks to.** Only Chess.com itself (`chess.com` and `api.chess.com`), to read public game data such

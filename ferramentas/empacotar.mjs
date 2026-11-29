@@ -37,7 +37,7 @@ if (manifest.action && manifest.action.default_popup) citados.add(manifest.actio
 if (manifest.background && manifest.background.service_worker) citados.add(manifest.background.service_worker);
 for (const cs of manifest.content_scripts || []) [...(cs.js || []), ...(cs.css || [])].forEach(f => citados.add(f));
 for (const w of manifest.web_accessible_resources || []) (w.resources || []).forEach(f => citados.add(f));
-for (const f of citados) if (!existsSync(join(SRC, f))) erros.push('o manifesto cita um arquivo que não existe: ' + f);
+for (const f of citados) if (!existsSync(join(SRC, f.includes('*') ? dirname(f) : f)))   // padrão com * (ex.: livro/*): confere a pasta erros.push('o manifesto cita um arquivo que não existe: ' + f);
 if (!icones.includes('icons/icon128.png')) erros.push('falta o ícone de 128 px (icons/icon128.png)');
 
 // nomes e descrições por idioma (_locales): cada __MSG_x__ do manifesto precisa existir em todos os idiomas

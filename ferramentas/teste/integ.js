@@ -104,12 +104,8 @@ win.Worker = class {
 };
 let apiResults = ['win', 'win', 'win', 'win', 'checkmated'];   // resultados do histórico (mais novo primeiro)
 let apiCalls = 0;
-let marathonApiFinished;   // undefined = site sem resposta; true/false = isFinished devolvido
 let siteGameOk = false;  // o endereço interno do site devolve a partida?
 win.fetch = async (u) => {
-  if (marathonApiFinished !== undefined && /\/callback\/live\/game\/2\d\d/.test(String(u))) {
-    return { ok: true, json: async () => ({ game: { isFinished: marathonApiFinished } }) };
-  }
   if (String(u).includes('/callback/')) {
     if (!siteGameOk || !String(u).includes('/callback/live/game/123')) return { ok: false, json: async () => ({}) };
     const Ch = win.CPPChess;
@@ -422,6 +418,17 @@ win.eval(code);
   await sleep(7500);
   check('2º lance perdido seguido: desistiu', resignClicks === 1 && confirmClicks === 1, `${resignClicks}/${confirmClicks}`);
 
+  // D2) Caso real: -5,6 e só 3 pontos de material a menos NÃO é para desistir (mesmo em 2 lances seguidos)
+  await newGame();
+  resetCounters();
+  engineScore = { type: 'cp', value: -560 };
+  setBoard('4k3/8/8/3n1n2/8/8/PPP5/4K3', [46, 45]);
+  setAuto(true);
+  await sleep(7000);
+  setBoard('4k3/8/8/4n1n1/8/8/PPP5/4K3', [56, 55]);
+  await sleep(9000);
+  check('D2: -5,6 com 3 pontos a menos: não desiste', resignClicks === 0, resignClicks);
+
   // E) Modo humano DESLIGADO: nunca desiste, mesmo perdendo feio (só joga)
   await newGame();
   resetCounters();
@@ -627,7 +634,7 @@ win.eval(code);
   check('R2: com outro .board pequeno na página, o recolhido continua encaixado na lateral', pnl.classList.contains('cpp-docked') && pnl.style.left === '8px', pnl.className + ' / ' + pnl.style.left);
   doc.getElementById('decoy').remove();
   const blk = (sel) => { const a = cssText.indexOf(sel + ' {'); return a < 0 ? '' : cssText.slice(a, cssText.indexOf('}', a)); };
-  check('R2: texto do painel recolhido tem altura fixa (3 linhas) e a dica da maratona 2 linhas', blk('.cpp-mini-text').includes('height: 48px') && blk('.cpp-mini-hint').includes('height: 26px') && !cssText.includes('cpp-mini-hint:empty'));
+  check('R2: texto do painel recolhido tem altura fixa (3 linhas) ', blk('.cpp-mini-text').includes('height: 48px'));
   boardEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 });
 
   // PIN) Tachinha: fixo na lateral <-> solto e arrastável (a escolha fica salva)
@@ -671,7 +678,7 @@ win.eval(code);
   doc.getElementById('sbx').remove();
   boardEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 });
 
-  // W) Maratona: N partidas seguidas; ao fim de cada uma começa a próxima e ignora a revanche
+  // Auxiliares dos testes de fim de partida
   const vis = (el) => { el.getBoundingClientRect = () => ({ left: 10, top: 10, width: 100, height: 30, right: 110, bottom: 40 }); return el; };
   const clicks = { nb: 0, rm: 0, art: 0 };
   let gameNo = 200;
@@ -685,88 +692,6 @@ win.eval(code);
   };
   const realRandom = win.Math.random;
   newGameUrl();
-  setAuto(false);
-  marathonApiFinished = false;
-  const marBtn = doc.getElementById('cpp-marathon-btn');
-  const marN = doc.getElementById('cpp-marathon-n');
-  check('W: campo e botão da maratona existem', !!marBtn && !!marN && /Iniciar/.test(marBtn.textContent));
-  marN.value = '3';
-  marBtn.click();
-  await sleep(300);
-  check('W: iniciar liga a maratona com 3 partidas e a jogada automática', saved && saved.marathonOn === true && saved.marathonTotal === 3 && saved.marathonDone === 0 && saved.autoMove === true, JSON.stringify(saved));
-  check('W: botão vira "Parar maratona" e mostra a partida 1 de 3', /Parar/.test(marBtn.textContent) && /partida 1 de 3/.test(doc.getElementById('cpp-marathon-hint').textContent), doc.getElementById('cpp-marathon-hint').textContent);
-  // Partida em andamento: o site diz isFinished=false, mesmo com elementos de fim de partida na tela => não conta
-  marathonApiFinished = false;
-  showGameOver();
-  await sleep(5500);
-  check('W: site diz que a partida segue: NÃO conta nem clica em nova partida', saved && saved.marathonDone === 0 && clicks.nb === 0, JSON.stringify(saved) + ' / ' + clicks.nb);
-  doc.getElementById('gom').remove();
-  // Só o botão "Game Review" na tela (sem a janela de resultado) e o site sem resposta: NÃO conta
-  marathonApiFinished = undefined;
-  doc.body.insertAdjacentHTML('beforeend', '<button id="lone">Game Review</button>');
-  vis(doc.getElementById('lone'));
-  await sleep(5500);
-  check('W: botão de revisão sozinho (sem Revanche) não conta como fim de partida', saved && saved.marathonDone === 0 && clicks.nb === 0, JSON.stringify(saved));
-  // Site diz "terminou", mas a janela de resultado não está na tela: também não conta
-  marathonApiFinished = true;
-  await sleep(5500);
-  check('W: site diz terminou mas sem a janela de resultado: não conta', saved && saved.marathonDone === 0 && clicks.nb === 0, JSON.stringify(saved));
-  doc.getElementById('lone').remove();
-  for (let g = 1; g <= 3; g++) {
-    win.Math.random = () => 0;          // pausa mínima (5 s) só para o teste
-    marathonApiFinished = true;
-    showGameOver();
-    await sleep(4500);
-    win.Math.random = realRandom;
-    check(`W: fim da partida ${g} conta 1 concluída`, saved && (g < 3 ? saved.marathonDone === g && doc.getElementById('cpp-marathon-n').value === String(3 - g) : saved.marathonDone === 0 && saved.marathonOn === false && doc.getElementById('cpp-marathon-n').value === '3'), JSON.stringify(saved) + ' campo=' + doc.getElementById('cpp-marathon-n').value);
-    if (g < 3) {
-      await sleep(7000);
-      check(`W: depois da pausa clica em "Novo 10 min" (${g}x)`, clicks.nb === g, clicks.nb);
-      check(`W: nunca clica em "Revanche"`, clicks.rm === 0, clicks.rm);
-      doc.getElementById('gom').remove();
-      newGameUrl();                     // o site abre a partida nova
-      await sleep(1500);
-      check(`W: partida nova aberta: sai da espera`, saved && saved.marathonPending === false && saved.marathonOn === true, JSON.stringify(saved));
-    }
-  }
-  check('W: nunca clica no link "Por Desistência" (artigo do site)', clicks.art === 0, clicks.art);
-  check('W: terminou as 3: maratona desliga e avisa', saved && saved.marathonOn === false && /concluída: 3 partidas/.test(doc.getElementById('cpp-marathon-hint').textContent), doc.getElementById('cpp-marathon-hint').textContent);
-  await sleep(6500);
-  check('W: depois da última não começa outra partida', clicks.nb === 2 && clicks.rm === 0, clicks.nb + ' / ' + clicks.rm);
-  doc.getElementById('gom').remove();
-  // Parar no meio
-  marN.value = '5';
-  marBtn.click();
-  await sleep(300);
-  marBtn.click();
-  await sleep(300);
-  check('W: "Parar maratona" desliga na hora', saved && saved.marathonOn === false && /Iniciar/.test(marBtn.textContent), JSON.stringify(saved));
-  setAuto(false);
-
-  // W2) Maratona numa página sem número da partida (/play/online): o contador tem de andar do mesmo jeito
-  win.history.pushState({}, '', '/play/online');
-  marathonApiFinished = undefined;
-  const nbBase = clicks.nb;
-  marN.value = '2';
-  marBtn.click();
-  await sleep(300);
-  check('W2: sem id na URL: maratona liga com 2 partidas', saved && saved.marathonOn === true && saved.marathonTotal === 2 && saved.marathonDone === 0, JSON.stringify(saved));
-  win.Math.random = () => 0;
-  showGameOver();
-  await sleep(8500);
-  win.Math.random = realRandom;
-  check('W2: sem id na URL: fim da partida 1 conta e o contador mostra 1', saved && saved.marathonDone === 1 && doc.getElementById('cpp-marathon-n').value === '1', JSON.stringify(saved) + ' campo=' + doc.getElementById('cpp-marathon-n').value);
-  check('W2: sem id na URL: clica em "Novo 10 min" uma vez e nunca em "Revanche"', clicks.nb === nbBase + 1 && clicks.rm === 0, clicks.nb + ' / ' + clicks.rm);
-  doc.getElementById('gom').remove();      // o site abre a partida nova na mesma URL
-  await sleep(4500);
-  check('W2: sem id na URL: partida nova em andamento tira da espera', saved && saved.marathonPending === false && saved.marathonOn === true, JSON.stringify(saved));
-  check('W2: sem id na URL: não conta de novo enquanto a partida segue', saved && saved.marathonDone === 1, JSON.stringify(saved));
-  win.Math.random = () => 0;
-  showGameOver();
-  await sleep(3500);
-  win.Math.random = realRandom;
-  check('W2: sem id na URL: fim da partida 2 conclui a maratona', saved && saved.marathonOn === false && saved.marathonDone === 0 && /concluída: 2 partidas/.test(doc.getElementById('cpp-marathon-hint').textContent), JSON.stringify(saved));
-  doc.getElementById('gom').remove();
   setAuto(false);
 
   // Q) Lista "Agressividade": Agressivo, Defensivo, Automático
@@ -908,30 +833,23 @@ win.eval(code);
   check('K: motor volta a ficar pronto', /Pronto|Pensando|Conclu/.test(statusText()), statusText());
   for (let i = errors.length - 1; i >= 0; i--) if (/Erro no motor Stockfish/.test(errors[i])) errors.splice(i, 1);
 
-  // X) Painel recolhido mostra Automático/Manual e a maratona
+  // X) Painel recolhido mostra Automático/Manual
   const pnX = doc.getElementById('chess-position-panel');
   const miniAuto = doc.getElementById('cpp-mini-auto');
-  check('X: painel recolhido tem botão Automático/Manual e controles da maratona', !!miniAuto && !!doc.getElementById('cpp-mini-mar-btn') && !!doc.getElementById('cpp-mini-mar-n'));
+  check('X: painel recolhido tem botão Automático/Manual', !!miniAuto);
   setAuto(true); await sleep(300);
   check('X: botão mostra "Automático" quando ligado', miniAuto.textContent === 'Automático', miniAuto.textContent);
   miniAuto.click(); await sleep(300);
   check('X: clicar desliga a jogada automática (vira Manual)', saved && saved.autoMove === false && miniAuto.textContent === 'Manual', JSON.stringify(saved) + miniAuto.textContent);
   miniAuto.click(); await sleep(300);
   check('X: clicar de novo liga', saved && saved.autoMove === true && miniAuto.textContent === 'Automático');
-  doc.getElementById('cpp-mini-mar-n').value = '4';
-  doc.getElementById('cpp-mini-mar-btn').click(); await sleep(300);
-  check('X: maratona pelo painel recolhido', saved && saved.marathonOn === true && saved.marathonTotal === 4 && doc.getElementById('cpp-mini-mar-btn').disabled === true && doc.getElementById('cpp-mini-mar-stop').disabled === false && /Faltam 4 \(partida 1 de 4\)/.test(doc.getElementById('cpp-mini-mar-hint').textContent), JSON.stringify(saved));
-  check('X: modo manual para a maratona (antes: ■ parar existe)', !!doc.getElementById('cpp-mini-mar-stop'));
-  miniAuto.click(); await sleep(300);
-  check('X: modo manual para a maratona', saved && saved.marathonOn === false && saved.autoMove === false, JSON.stringify(saved));
-
   // Y) Interruptor geral (ícone da extensão): desliga tudo e volta ao ligar
-  doc.getElementById('cpp-mini-mar-btn').click(); await sleep(200);   // maratona ligada
+  setAuto(true); await sleep(200);
   const clicksAntes = clicks.nb;
   storageListener({ cppEnabled: { newValue: false } }, 'local');
   await sleep(500);
   check('Y: desligada: painel some', !doc.getElementById('chess-position-panel'));
-  check('Y: desligada: maratona e jogada automática desligadas e salvas', saved && saved.marathonOn === false && saved.marathonPending === false && saved.autoMove === false, JSON.stringify(saved));
+  check('Y: desligada: jogada automática desligada e salva', saved && saved.autoMove === false, JSON.stringify(saved));
   win.Math.random = () => 0;
   win.history.pushState({}, '', '/game/live/' + (++gameNo));
   showGameOver();
@@ -971,7 +889,7 @@ win.eval(code);
   check('I: seletor de idioma no painel com 7 idiomas', !!langOf() && langOf().options.length === 7 && langOf().value === 'pt', langOf() && langOf().options.length + '/' + langOf().value);
   const setLangUI = async (code) => { langOf().value = code; langOf().dispatchEvent(new win.Event('change')); await sleep(500); };
   await setLangUI('en');
-  check('I: inglês: título, rótulos e maratona traduzidos', doc.querySelector('.cpp-title').textContent === 'Chess Analyzer Pro' && /Depth/.test(panelTxt()) && /Game marathon/.test(panelTxt()) && !/Profundidade|Maratona/.test(panelTxt()), doc.querySelector('.cpp-title').textContent);
+  check('I: inglês: título e rótulos traduzidos', doc.querySelector('.cpp-title').textContent === 'Chess Analyzer Pro' && /Depth/.test(panelTxt()) && !/Profundidade/.test(panelTxt()), doc.querySelector('.cpp-title').textContent);
   check('I: inglês: seletor continua em inglês e salvou a escolha', langOf().value === 'en' && savedLang === 'en', langOf().value + '/' + savedLang);
   await setLangUI('ru');
   check('I: russo: painel traduzido', doc.querySelector('.cpp-title').textContent === 'Шахматный анализатор Pro' && /Глубина/.test(panelTxt()), doc.querySelector('.cpp-title').textContent);
@@ -979,10 +897,10 @@ win.eval(code);
   check('I: chinês: painel traduzido', doc.querySelector('.cpp-title').textContent === '国际象棋分析器 Pro' && /搜索深度/.test(panelTxt()), doc.querySelector('.cpp-title').textContent);
   for (const [c, re] of [['es', /Profundidad/], ['fr', /Profondeur/], ['it', /Profondità/]]) {
     await setLangUI(c);
-    check(`I: ${c}: painel traduzido`, re.test(panelTxt()) && !/Maratona de partidas/.test(panelTxt()), c);
+    check(`I: ${c}: painel traduzido`, re.test(panelTxt()) && !/Profundidade/.test(panelTxt()), c);
   }
   await setLangUI('pt');
-  check('I: de volta ao português: tudo restaurado', doc.querySelector('.cpp-title').textContent === 'Analisador de Xadrez Pro' && /Profundidade/.test(panelTxt()) && /Maratona de partidas/.test(panelTxt()), doc.querySelector('.cpp-title').textContent);
+  check('I: de volta ao português: tudo restaurado', doc.querySelector('.cpp-title').textContent === 'Analisador de Xadrez Pro' && /Profundidade/.test(panelTxt()), doc.querySelector('.cpp-title').textContent);
   { const pnI = doc.getElementById('chess-position-panel'); if (pnI && !pnI.classList.contains('cpp-minimized')) pnI.querySelector('.cpp-minimize').click(); }
 
   // L) Extensão recarregada com a página aberta (contexto invalidado): avisa para apertar F5 e para tudo

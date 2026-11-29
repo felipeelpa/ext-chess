@@ -1,0 +1,1 @@
+{"name":"livro","private":true,"type":"module","dependencies":{"chess.js":"^1.4.0","stockfish":"^19.0.1"}}

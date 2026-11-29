@@ -31,7 +31,6 @@ Analisa a partida no Chess.com com o Stockfish, dentro do seu navegador, e mostr
 • Barra de avaliação: mostra quem está na frente, em peões
 • Destaque das peças atacadas, com ou sem defesa
 • Jogada automática opcional, com ritmo, agressividade e nível (rating) ajustáveis
-• Maratona de partidas: joga o número de partidas que você escolher
 • Precisão da partida, calculada ao final
 • Disponível em 7 idiomas: inglês, chinês, russo, português, espanhol, francês e italiano
 
@@ -64,7 +63,6 @@ It analyzes your game on Chess.com with Stockfish, inside your browser, and draw
 • Evaluation bar showing who is ahead, in pawns
 • Highlights pieces that are attacked, defended or not
 • Optional auto-play, with adjustable pace, aggressiveness and rating level
-• Game marathon: plays the number of games you choose
 • Game accuracy, calculated at the end
 • Available in 7 languages: English, Chinese, Russian, Portuguese, Spanish, French and Italian
 
@@ -97,7 +95,6 @@ Independent extension, not affiliated with Chess.com. "Chess.com" is a trademark
 • 评估条：以兵为单位显示谁占优势
 • 标出受攻击的棋子，并区分有无保护
 • 可选的自动走棋，节奏、进攻倾向和等级分水平均可调整
-• 连续对局：按你设定的局数自动进行
 • 对局结束后计算准确率
 • 支持 7 种语言：英语、中文、俄语、葡萄牙语、西班牙语、法语和意大利语
 
@@ -130,7 +127,6 @@ Independent extension, not affiliated with Chess.com. "Chess.com" is a trademark
 • Шкала оценки: показывает, кто впереди, в пешках
 • Подсветка фигур под ударом — с защитой и без неё
 • Необязательный автоход с настраиваемым темпом, агрессивностью и уровнем (рейтингом)
-• Марафон партий: играет выбранное вами число партий
 • Точность партии, рассчитывается по её окончании
 • Доступно на 7 языках: английский, китайский, русский, португальский, испанский, французский и итальянский
 
@@ -163,7 +159,6 @@ Analiza tu partida en Chess.com con Stockfish, dentro de tu navegador, y dibuja 
 • Barra de evaluación que muestra quién va por delante, en peones
 • Resalta las piezas atacadas, con o sin defensa
 • Juego automático opcional, con ritmo, agresividad y nivel (rating) ajustables
-• Maratón de partidas: juega el número de partidas que elijas
 • Precisión de la partida, calculada al final
 • Disponible en 7 idiomas: inglés, chino, ruso, portugués, español, francés e italiano
 
@@ -196,7 +191,6 @@ Elle analyse votre partie sur Chess.com avec Stockfish, directement dans votre n
 • Barre d'évaluation indiquant qui est devant, en pions
 • Mise en évidence des pièces attaquées, défendues ou non
 • Jeu automatique facultatif, avec rythme, agressivité et niveau (classement) réglables
-• Marathon de parties : joue le nombre de parties que vous choisissez
 • Précision de la partie, calculée à la fin
 • Disponible en 7 langues : anglais, chinois, russe, portugais, espagnol, français et italien
 
@@ -229,7 +223,6 @@ Analizza la tua partita su Chess.com con Stockfish, direttamente nel browser, e 
 • Barra di valutazione che mostra chi è in vantaggio, in pedoni
 • Evidenzia i pezzi attaccati, difesi o non difesi
 • Gioco automatico facoltativo, con ritmo, aggressività e livello (rating) regolabili
-• Maratona di partite: gioca il numero di partite che scegli
 • Precisione della partita, calcolata alla fine
 • Disponibile in 7 lingue: inglese, cinese, russo, portoghese, spagnolo, francese e italiano
 

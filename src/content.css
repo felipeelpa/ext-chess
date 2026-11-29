@@ -637,33 +637,6 @@
     cursor: default;
 }
 
-.cpp-marathon-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 6px;
-}
-
-.cpp-marathon-row label {
-    font-size: 11px;
-    color: #cccccc;
-    min-width: 96px;
-}
-
-.cpp-marathon-n {
-    width: 64px;
-    background: #2a2a2a;
-    color: #e5e5e5;
-    border: 1px solid #444444;
-    border-radius: 4px;
-    padding: 4px 6px;
-    font-size: 12px;
-}
-
-.cpp-marathon-n:disabled {
-    opacity: 0.6;
-}
-
 .cpp-review-line {
     font-size: 12px;
     font-weight: 600;
@@ -698,47 +671,6 @@
     background: #1f3d29;
     border-color: #22c55e;
     color: #8be28b;
-}
-
-.cpp-mini-mar {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.cpp-mini-mar .cpp-marathon-n {
-    width: 44px;
-    flex: none;
-    margin-top: 4px;
-    padding: 3px 4px;
-    font-size: 11px;
-}
-
-.cpp-mini-mar .cpp-mini-btn {
-    flex: 1;
-    min-width: 0;
-}
-
-.cpp-mini-hint {
-    display: block;
-    font-size: 10px;
-    color: #999999;
-    line-height: 13px;
-    height: 26px;      /* 2 linhas reservadas, mesmo vazio */
-    overflow: hidden;
-}
-
-.cpp-mini-mar .cpp-mini-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
-}
-
-.cpp-mini-play {
-    color: #6bcf6b;
-}
-
-.cpp-mini-stop {
-    color: #e07575;
 }
 
 /* Tachinha: verde quando fixo, apagada quando solto */
