@@ -2414,7 +2414,7 @@
         });
     }
 
-    // Simula o arrastar do mouse: pressiona sobre a peça, move o ponteiro em vários passos
+    // Simula o arrastar do mouse de forma mais realista, com eventos variados e timing irregular
     // (com leve curva e tremor, como a mão) e solta sobre a casa de destino.
     function dragFromTo(fromPos, toPos, onDone) {
         const startEl = document.elementFromPoint(fromPos.x, fromPos.y);
