@@ -1,12 +1,8 @@
 # Ext Chess — Analisador de Xadrez Pro
 
 Extensão de navegador (MV3) para o **Chess.com**: lê o tabuleiro da página,
-roda o Stockfish ali mesmo e mostra as setas dos melhores lances. Também joga
-sozinha, arrastando a peça como um jogador faria.
-
-A parte interessante não é achar o melhor lance — o Stockfish faz isso — e sim
-**não parecer um motor**: a extensão tem um perfil de erro por rating, tempo
-de pensamento variável e ritmo configurável.
+roda o Stockfish ali mesmo e desenha as setas dos melhores lances. Só mostra:
+não joga, não clica e não mexe nas peças.
 
 > Uso pessoal. Assistência de motor em partida valendo rating é proibida pelos
 > termos do Chess.com.
@@ -38,23 +34,19 @@ HTML, CSS e JS puros.
 ```
 Ext Chess/
 ├── src/                      # A EXTENSÃO
-│   ├── manifest.json          # MV3, versão 1.9.16
+│   ├── manifest.json          # MV3, versão 1.12.0
 │   ├── content.js             # o cérebro: lê o tabuleiro, fala com o motor,
-│   │                          # desenha as setas, escolhe e executa o lance
+│   │                          # desenha as setas e a barra de avaliação
 │   ├── chess-lite.js          # regras do xadrez (lances legais, xeque, FEN)
 │   ├── stockfish.js           # o motor, em WASM
-│   ├── visible.js             # roda no mundo MAIN: mantém temporizadores e
-│   │                          # rAF andando com a aba em segundo plano
+│   ├── livro/                 # livro de aberturas por tipo de partida e rating
 │   ├── content.css            # o painel e as setas
 │   └── popup.html/.js/.css    # o popup da barra
 ├── ferramentas/teste/        # testes, todos em Node puro (jsdom/vm)
 │   ├── integ.js               # integração: carrega o content.js de verdade
 │   ├── fen.js                 # leitura do tabuleiro → FEN, inclusive roque
 │   ├── chess.js               # as regras do chess-lite
-│   ├── timing.js              # tempo de pensamento, ritmo e profundidade
-│   ├── calibra.js             # calibra o perfil de erro por rating
 │   ├── persist.js             # o painel lembra o que foi configurado
-│   ├── visible.js             # a aba escondida continua analisando
 │   └── build_visual.js        # gera visual.html com tabuleiro falso, para
 │                              # conferir a aparência no navegador
 └── original/                 # de onde isto saiu
@@ -70,9 +62,8 @@ cd ferramentas/teste
 npm install
 node integ.js ../../src
 node fen.js ../../src/content.js
-node timing.js ../../src
+node i18n.js ../../src
 node persist.js ../../src
-node visible.js ../../src
 node chess.js ../../src
 ```
 
@@ -93,15 +84,12 @@ node build_visual.js ../../src    # gera visual.html
    vez, direitos de roque, se o tabuleiro está invertido.
 2. **Perguntar ao motor** — o Stockfish roda em WASM com MultiPV, para haver
    mais de um candidato e não só o lance perfeito.
-3. **Escolher como um humano** — `errorProfile` e `chooseMoveWithErrors`
-   sorteiam o lance dentro do que um jogador daquele rating escolheria, e
-   `computeThinkTime` decide quanto demorar, olhando o relógio da partida e o
-   controle de tempo.
-4. **Executar** — arrastando a peça, não por clique programático.
-
-O `calibra.js` existe para manter isso honesto com a régua: simula partidas de
-cada rating e mede a precisão média pela fórmula do Lichess — rating 800 fica
-na faixa de 60-70%, e o rating máximo acima de 90%.
+3. **Classificar os lances** — `planCandidates` separa os candidatos do motor em
+   verde (melhor), laranja (intermediário) e vermelho (ruim). Nas aberturas,
+   `bookTop3` troca isso pelos 3 lances mais jogados no Chess.com para aquele
+   rating e tipo de partida (`src/livro/`).
+4. **Desenhar** — setas no tabuleiro, barra de avaliação e marcação das peças
+   atacadas. Nada é clicado nem arrastado.
 
 ---
 
@@ -118,6 +106,5 @@ usuário atualiza sozinho. Passo a passo, segredos do GitHub e cuidados: [loja/C
 | Textos da loja em 7 idiomas (com o aviso de uso) | [loja/descricao.md](loja/descricao.md) |
 | Política de privacidade | [loja/privacidade.md](loja/privacidade.md) |
 
-> **Aviso de uso.** Feita para melhorar o desempenho contra **bots**, treino e análise. Usar motor ou jogada
-> automática contra pessoas viola os Termos de Uso e a política de jogo limpo do Chess.com. Uso por conta e
+> **Aviso de uso.** Feita para melhorar o desempenho contra **bots**, treino e análise. Usar motor contra pessoas viola os Termos de Uso e a política de jogo limpo do Chess.com. Uso por conta e
 > risco do usuário; o uso indevido pode levar ao banimento da conta.

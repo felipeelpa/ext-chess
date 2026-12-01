@@ -2,7 +2,7 @@ const fs = require('fs');
 const { JSDOM } = require('jsdom');
 
 const SRC = process.argv[2];
-const code = fs.readFileSync(SRC + '\\content.js', 'utf8');
+const code = fs.readFileSync(SRC + '\/content.js', 'utf8');
 
 const errors = [];
 const results = [];
@@ -61,27 +61,12 @@ let blobN = 0;
 win.Blob = class { constructor(parts) { this.text = parts.join(''); } };
 win.URL.createObjectURL = (b) => { const u = 'blob:fake' + (++blobN); blobTexts.set(u, b.text); return u; };
 
-// Simula uma aba em SEGUNDO PLANO: os temporizadores nativos da página ficam 1000x mais lentos
-// (o navegador faz algo parecido). Só os temporizadores de Web Worker continuam no ritmo normal.
-const realST = win.setTimeout.bind(win), realSI = win.setInterval.bind(win);
-win.setTimeout = (fn, ms, ...a) => realST(fn, (ms || 0) * 1000, ...a);
-win.setInterval = (fn, ms, ...a) => realSI(fn, (ms || 0) * 1000, ...a);
-
 win.Worker = class {
   constructor(url) {
-    this.isTimer = (blobTexts.get(url) || '').includes('/*cpp-timer*/');
-    if (this.isTimer) { this.t = new Map(); return; }
     this.posted = []; workers.push(this);
   }
   terminate() {}
   postMessage(m) {
-    if (this.isTimer) {   // emula o worker de temporizador (roda no ritmo normal)
-      const { cmd, id, ms } = m;
-      if (cmd === 'timeout') this.t.set(id, setTimeout(() => { this.t.delete(id); this.onmessage && this.onmessage({ data: id }); }, ms));
-      else if (cmd === 'interval') this.t.set(id, setInterval(() => this.onmessage && this.onmessage({ data: id }), ms));
-      else if (cmd === 'clear') { clearTimeout(this.t.get(id)); clearInterval(this.t.get(id)); this.t.delete(id); }
-      return;
-    }
     this.posted.push(m);
     if (m === 'setoption name Threads value 2') {   // motor separado da revisão de partida
       reviewEngines++;
@@ -142,18 +127,12 @@ win.eval(code);
   check('select tem automática + 20 profundidades', sel && sel.options.length === 21, sel && sel.options.length);
   check('opção mostra rating', sel && /Prof\. 8\s+≈ 2100/.test(sel.options[8].textContent), sel && sel.options[8].textContent);
   check('configuração salva carregada: profundidade 5', sel && sel.value === '5', sel && sel.value);
-  const paceSel = doc.getElementById('cpp-pace-select');
-  check('ritmo tem 4 opções: Inteligente, Rápido, Normal, Calmo',
-    Array.from(paceSel.options).map(o => o.textContent).join(',') === 'Inteligente,Rápido,Normal,Calmo',
-    Array.from(paceSel.options).map(o => o.textContent).join(','));
-  check('ritmo carregado: fast', paceSel.value === 'fast');
   check('painel tem linha de status', !!doc.querySelector('.cpp-engine-status'));
   const englishWords = /\b(Best move|Analyzing|Thinking|Ready|Guide|Minimize|Close|Auto-move|Loading|Starting|Green|Orange|Depth|Playing|Done)\b/;
   const panelText = doc.getElementById('chess-position-panel').textContent + doc.getElementById('chess-position-panel').innerHTML;
   check('nenhum texto em inglês no painel', !englishWords.test(panelText), (panelText.match(englishWords) || [])[0]);
-  check('textos em português no painel', /Legenda/.test(panelText) && /Jogada automática/.test(panelText) && /Melhor lance|Analisando/.test(panelText));
+  check('textos em português no painel', /Legenda/.test(panelText) && /Melhor lance|Analisando/.test(panelText));
   check('botões em português', /title="Minimizar"/.test(doc.getElementById('chess-position-panel').innerHTML) && /title="Fechar"/.test(doc.getElementById('chess-position-panel').innerHTML));
-  check('auto-move carregado: ligado', doc.getElementById('auto-move-cb').checked === true);
   check('dica de rating exibida', /1600/.test(doc.getElementById('cpp-depth-hint').textContent), doc.getElementById('cpp-depth-hint').textContent);
 
   const w = workers[0];
@@ -175,15 +154,6 @@ win.eval(code);
   doc.querySelector('.cpp-minimize').click();
   check('texto da legenda da barra', /Barra lateral/.test(doc.getElementById('chess-position-panel').textContent));
 
-  // Auto-move deve jogar depois de um tempo (ritmo rápido, lance de abertura = rápido)
-  let ev = { down: 0, move: 0, up: 0, click: 0 };
-  const bEl = doc.getElementById('b');
-  bEl.addEventListener('mousedown', () => ev.down++);
-  bEl.addEventListener('mousemove', () => ev.move++);
-  bEl.addEventListener('mouseup', () => ev.up++);
-  bEl.addEventListener('click', () => ev.click++);
-  await sleep(2500);
-  check('auto-move arrastou (aperta, move, solta; sem clique)', ev.down >= 1 && ev.move >= 2 && ev.up >= 1 && ev.click === 0, JSON.stringify(ev));
 
   // Lance feito no tabuleiro: seta antiga some, nova análise com vez das pretas
   w.posted.length = 0;
@@ -202,20 +172,10 @@ win.eval(code);
   sel.dispatchEvent(new win.Event('change'));
   await sleep(600);
   check('profundidade salva = 8', saved && saved.depth === 8, JSON.stringify(saved));
+  check('configurações antigas (jogada automática, ritmo) não são mais salvas', saved && !('autoMove' in saved) && !('pace' in saved) && !('humanMode' in saved), JSON.stringify(saved));
   check('reanalisa com go depth 8', w.posted.some(m => m.startsWith('go depth 8 ')), w.posted.join('|'));
   check('dica atualizada p/ prof. 8', /2100/.test(doc.getElementById('cpp-depth-hint').textContent));
 
-  // Ritmo e auto-move persistem
-  const pace = doc.getElementById('cpp-pace-select');
-  pace.value = 'calm'; pace.dispatchEvent(new win.Event('change'));
-  check('ritmo salvo = calm', saved && saved.pace === 'calm');
-  check('dica do calmo exibida', /Mais calmo/.test(doc.getElementById('cpp-pace-hint').textContent), doc.getElementById('cpp-pace-hint').textContent);
-  pace.value = 'smart'; pace.dispatchEvent(new win.Event('change'));
-  check('ritmo salvo = smart', saved && saved.pace === 'smart');
-  check('dica do inteligente exibida', /simples/.test(doc.getElementById('cpp-pace-hint').textContent) && /excelente/.test(doc.getElementById('cpp-pace-hint').textContent), doc.getElementById('cpp-pace-hint').textContent);
-  const cb = doc.getElementById('auto-move-cb');
-  cb.checked = false; cb.dispatchEvent(new win.Event('change'));
-  check('auto-move desligado salvo', saved && saved.autoMove === false);
 
   // Fechar e reabrir: limpa tudo e a análise automática volta
   listener({ action: 'togglePanel' }, null, () => {});
@@ -228,60 +188,20 @@ win.eval(code);
   check('reaberto analisa de novo', w.posted.some(m => m.startsWith('go depth')), w.posted.join('|'));
   check('reaberto mantém config (prof. 8)', doc.getElementById('cpp-depth-select').value === '8');
 
-  // ======== Mudanças no MEIO da partida (com a aba "em segundo plano") ========
+  // ======== Auxiliares ========
   const statusText = () => doc.querySelector('.cpp-engine-status').textContent;
-  const waitOf = (s) => { const m = s.match(/Jogando em ([\d,]+) s/); return m ? parseFloat(m[1].replace(',', '.')) : null; };
-  const setPace = (v) => { const s = doc.getElementById('cpp-pace-select'); s.value = v; s.dispatchEvent(new win.Event('change')); };
-  const setAuto = (on) => { const c = doc.getElementById('auto-move-cb'); c.checked = on; c.dispatchEvent(new win.Event('change')); };
   const setDepth = (v) => { const s = doc.getElementById('cpp-depth-select'); s.value = String(v); s.dispatchEvent(new win.Event('change')); };
   const w2 = workers[0];
-
-  // Brancas a jogar depois de 1.e4 e5 (vez nossa)
-  setAuto(false);
-  doc.getElementById('b').innerHTML = piecesHtml('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR') +
-    '<div class="highlight square-57"></div><div class="highlight square-55"></div>';
-  await sleep(1500);
-  check('análise concluída com a jogada automática desligada', /Concluído/.test(statusText()), statusText());
-
-  // Liga a jogada automática no meio da partida: posição já analisada, só agenda (sem reanalisar)
-  w2.posted.length = 0;
-  setPace('calm');
-  setAuto(true);
-  await sleep(150);
-  const calmWait = waitOf(statusText());
-  check('ligar jogada automática no meio da partida agenda o lance', calmWait !== null, statusText());
-  check('ligar não reanalisou a posição', !w2.posted.some(m => m.startsWith('go depth')), w2.posted.join('|'));
-  // O tempo conta desde o início da análise (já passaram ~1,5 s): sobram ~3,5 s dos ~5 s do modo calmo
-  check('ritmo calmo: espera curta (blitz)', calmWait >= 0 && calmWait < 6, calmWait);
-
-  // Troca para rápido com o lance já esperando: vale na hora
-  setPace('fast');
-  await sleep(150);
-  const fastWait = waitOf(statusText());
-  check('trocar o ritmo reagenda o lance pendente', fastWait !== null && fastWait < 1.5, statusText());
-  check('rápido espera menos que calmo', fastWait <= calmWait, `${fastWait} vs ${calmWait}`);
-
-  // Modo inteligente também reagenda
-  setPace('smart');
-  await sleep(150);
-  check('modo inteligente reagenda o lance pendente', waitOf(statusText()) !== null, statusText());
-
-  // Troca a profundidade com o lance pendente: reanalisa com a nova e agenda de novo
-  w2.posted.length = 0;
-  setDepth(3);
-  await sleep(700);
-  check('trocar profundidade no meio do jogo reanalisa com a nova', w2.posted.some(m => m.startsWith('go depth 3 ')), w2.posted.join('|'));
-  check('depois da troca de profundidade o lance volta a ser agendado', waitOf(statusText()) !== null || /Concluído|Pensando/.test(statusText()), statusText());
-
-  // O lance agendado é jogado mesmo com a aba "em segundo plano"
-  setPace('fast');
-  let drags2 = 0;
-  doc.getElementById('b').addEventListener('mouseup', () => drags2++);
-  await sleep(2500);
-  check('jogou sozinho com os temporizadores da página estrangulados', drags2 >= 1, drags2);
+  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+  const newGame = async () => {   // volta à posição inicial = partida nova
+    doc.getElementById('b').innerHTML = piecesHtml(START);
+    await sleep(1600);
+  };
+  const setBoard = (fen, hl) => {
+    doc.getElementById('b').innerHTML = piecesHtml(fen) + hl.map(s => `<div class="highlight square-${s}"></div>`).join('');
+  };
 
   // Trocar a profundidade DURANTE a busca (motor ainda pensando)
-  w2.posted.length = 0;
   doc.getElementById('b').innerHTML = piecesHtml('rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R') +
     '<div class="highlight square-76"></div><div class="highlight square-63"></div>';
   await sleep(700);   // o intervalo de 500 ms já viu a nova posição e a busca começou
@@ -290,264 +210,7 @@ win.eval(code);
   await sleep(900);
   check('troca de profundidade durante a busca reinicia com a nova', w2.posted.some(m => m.startsWith('go depth 10 ')), w2.posted.join('|'));
 
-  // ======== Desistência (modo inteligente) ========
-  let resignClicks = 0, confirmClicks = 0, boardClicks = 0, inlineConfirm = false;
-  doc.getElementById('resign').addEventListener('click', () => {
-    resignClicks++;
-    doc.querySelectorAll('[role="dialog"], .inline-sim').forEach(d => d.remove());   // a confirmação anterior já fechou
-    if (inlineConfirm) {   // confirmação direto na página, sem janela modal
-      doc.body.insertAdjacentHTML('beforeend', '<button class="inline-sim">Sim</button>');
-      return;
-    }
-    doc.body.insertAdjacentHTML('beforeend', '<div role="dialog"><button>Não</button><button class="confirm-btn">Sim</button></div>');
-    doc.querySelector('.confirm-btn').addEventListener('click', () => confirmClicks++);
-  });
-  doc.getElementById('b').addEventListener('mouseup', () => boardClicks++);
-
-  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
-  const newGame = async () => {   // volta à posição inicial = partida nova (zera o estado de desistência)
-    setAuto(false);               // evita um lance agendado da partida anterior invadir o próximo cenário
-    doc.getElementById('b').innerHTML = piecesHtml(START);
-    await sleep(1600);
-  };
-  const setBoard = (fen, hl) => {
-    doc.getElementById('b').innerHTML = piecesHtml(fen) + hl.map(s => `<div class="highlight square-${s}"></div>`).join('');
-  };
-  const resetCounters = () => { resignClicks = 0; confirmClicks = 0; boardClicks = 0; };
-
-  const humanCb = doc.getElementById('cpp-human-cb');
-  const setHuman = (on) => { humanCb.checked = on; humanCb.dispatchEvent(new win.Event('change')); };
-  check('caixa "Modo humano" existe, ao lado de "Jogada automática", e começa desmarcada',
-    !!humanCb && humanCb.checked === false && humanCb.closest('.cpp-check-row') === doc.getElementById('auto-move-cb').closest('.cpp-check-row'));
-  setPace('fast');
-  check('"Modo humano" fica habilitado em qualquer ritmo (rápido)', humanCb.disabled === false);
-  setPace('calm');
-  check('"Modo humano" fica habilitado em qualquer ritmo (calmo)', humanCb.disabled === false);
-  setPace('smart');
-  setHuman(true);
-  check('"Modo humano" salvo ligado', saved && saved.humanMode === true, JSON.stringify(saved));
-  setAuto(true);
-  setDepth(8);
-  await sleep(300);
-
-  // A) Material igual, mesmo com placar ruim do motor: NÃO desiste, joga
-  await newGame();
-  resetCounters();
-  engineScore = { type: 'cp', value: -1500 };
-  setBoard('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR', [57, 55]);   // pretas jogaram e7-e5; vez das brancas (nossa)
-  setAuto(true);
-  await sleep(7500);
-  check('material igual: não desiste', resignClicks === 0, resignClicks);
-  check('material igual: joga o lance normalmente', boardClicks >= 1, boardClicks);
-
-  // B) Dama de graça (placar -18 e 6 pontos a menos): desiste na hora (com a pausa humana)
-  await newGame();
-  resetCounters();
-  engineScore = { type: 'cp', value: -1800 };
-  setBoard('3qk3/8/8/3q4/8/8/PPPP1PPP/R3K3', [46, 45]);                    // brancas (nós) sem dama, contra duas damas
-  setAuto(true);
-  await sleep(1500);
-  check('mostra "Desistindo em"', /Desistindo em/.test(statusText()), statusText());
-  await sleep(7500);
-  check('desistiu: clicou em Abandonar', resignClicks === 1, resignClicks);
-  check('desistiu: confirmou na janela (Sim)', confirmClicks === 1, confirmClicks);
-  check('desistiu: não jogou nenhum lance', boardClicks === 0, boardClicks);
-  const afterResign = resignClicks;
-  await sleep(1500);
-  check('não clica em Abandonar de novo', resignClicks === afterResign, resignClicks);
-
-  // C) Mesma posição perdida com o ritmo RÁPIDO: o Modo humano também desiste (vale em todos os ritmos)
-  await newGame();
-  resetCounters();
-  setPace('fast');
-  setBoard('3qk3/8/8/3q4/8/8/PPPP1PPP/R3K3', [46, 45]);
-  setAuto(true);
-  await sleep(1500);
-  check('ritmo rápido + Modo humano: mostra "Desistindo em"', /Desistindo em/.test(statusText()), statusText());
-  await sleep(7500);
-  check('ritmo rápido + Modo humano: desistiu', resignClicks === 1 && confirmClicks === 1 && boardClicks === 0, `${resignClicks}/${confirmClicks}/${boardClicks}`);
-
-  // C2) Mesma coisa no ritmo calmo
-  await newGame();
-  resetCounters();
-  setPace('calm');
-  setBoard('3qk3/8/8/3q4/8/8/PPPP1PPP/R3K3', [46, 45]);
-  setAuto(true);
-  await sleep(9500);
-  check('ritmo calmo + Modo humano: desistiu', resignClicks === 1 && confirmClicks === 1 && boardClicks === 0, `${resignClicks}/${confirmClicks}/${boardClicks}`);
-
-  // C3) PROFUNDIDADE 1 (≈800): o Modo humano também tem que desistir (era o seu caso real)
-  await newGame();
-  resetCounters();
-  setDepth(1);
-  setPace('fast');
-  engineScore = { type: 'cp', value: -1540 };
-  setBoard('2k1r2r/pp1p2pp/2p2p2/P1bb4/7P/2P1R1P1/1PP2K1R/8', [46, 45]);   // posição parecida com a do seu print (sem a dama a mais)
-  setAuto(true);
-  await sleep(9500);
-  check('profundidade 1 + Modo humano: desistiu (clicou em Abandonar e confirmou)', resignClicks === 1 && confirmClicks === 1 && boardClicks === 0, `${resignClicks}/${confirmClicks}/${boardClicks}`);
-
-  // C4) Confirmação "na própria página" (sem janela modal): clica no "Sim" e não no Abandonar de novo
-  await newGame();
-  resetCounters();
-  inlineConfirm = true;
-  let inlineClicks = 0;
-  setDepth(1);
-  setBoard('3qk3/8/8/3q4/8/8/PPPP1PPP/R3K3', [46, 45]);
-  engineScore = { type: 'cp', value: -1800 };
-  setAuto(true);
-  doc.body.addEventListener('click', (e) => { if (e.target.classList && e.target.classList.contains('inline-sim')) inlineClicks++; });
-  await sleep(9500);
-  check('confirmação sem janela modal: clicou no "Sim"', inlineClicks === 1, inlineClicks);
-  check('confirmação sem janela modal: Abandonar clicado só 1 vez', resignClicks === 1, resignClicks);
-  inlineConfirm = false;
-  setDepth(8);
-
-  // D) Desvantagem grande mas não gravíssima (-7,0; dama + torre contra 7 peões): exige 2 lances seguidos
-  await newGame();
-  resetCounters();
-  setPace('smart');
-  engineScore = { type: 'cp', value: -700 };
-  setBoard('3qk3/8/8/3r4/8/8/PPPP1PPP/4K3', [46, 45]);                      // 1º lance seu nessa situação
-  setAuto(true);
-  await sleep(7000);
-  check('1º lance perdido: ainda não desiste, joga', resignClicks === 0 && boardClicks >= 1, `${resignClicks}/${boardClicks}`);
-  setBoard('3qk3/8/8/4r3/8/8/PPPP1PPP/4K3', [56, 55]);                     // 2º lance seguido nessa situação
-  await sleep(1500);
-  check('2º lance perdido seguido: agenda desistência', /Desistindo em/.test(statusText()), statusText());
-  await sleep(7500);
-  check('2º lance perdido seguido: desistiu', resignClicks === 1 && confirmClicks === 1, `${resignClicks}/${confirmClicks}`);
-
-  // D2) Caso real: -5,6 e só 3 pontos de material a menos NÃO é para desistir (mesmo em 2 lances seguidos)
-  await newGame();
-  resetCounters();
-  engineScore = { type: 'cp', value: -560 };
-  setBoard('4k3/8/8/3n1n2/8/8/PPP5/4K3', [46, 45]);
-  setAuto(true);
-  await sleep(7000);
-  setBoard('4k3/8/8/4n1n1/8/8/PPP5/4K3', [56, 55]);
-  await sleep(9000);
-  check('D2: -5,6 com 3 pontos a menos: não desiste', resignClicks === 0, resignClicks);
-
-  // E) Modo humano DESLIGADO: nunca desiste, mesmo perdendo feio (só joga)
-  await newGame();
-  resetCounters();
-  setHuman(false);
-  check('Modo humano desligado é salvo', saved && saved.humanMode === false, JSON.stringify(saved));
-  setPace('smart');
-  engineScore = { type: 'cp', value: -1800 };
-  setBoard('3qk3/8/8/3q4/8/8/PPPP1PPP/R3K3', [46, 45]);
-  setAuto(true);
-  await sleep(7500);
-  check('Modo humano desligado: não desiste', resignClicks === 0, resignClicks);
-  check('Modo humano desligado: joga o lance', boardClicks >= 1, boardClicks);
-  engineScore = { type: 'cp', value: 80 };
-
-  // M) Empate: final igual repetido -> oferece, espera 3-4 s e só então joga
-  setAuto(false);
-  setHuman(false);
-  setPace('smart');
-  setDepth(8);
-  let drawClicks = 0, drawConfirms = 0, acceptClicks = 0;
-  const boardTimes = []; let drawT = 0;
-  doc.getElementById('b').addEventListener('mouseup', () => boardTimes.push(Date.now()));
-  doc.body.insertAdjacentHTML('beforeend', '<button id="drawbtn" aria-label="Empate">½</button>');
-  doc.getElementById('drawbtn').addEventListener('click', () => {
-    drawClicks++; drawT = Date.now();
-    doc.body.insertAdjacentHTML('beforeend', '<div class="cc-confirmation-popover-popover"><p>Tem certeza de que deseja propor um empate?</p><div class="cc-confirmation-popover-buttons"><button>Cancelar</button><button class="draw-ok">Propor</button></div></div>');
-    doc.querySelector('.cc-confirmation-popover-popover').getBoundingClientRect = () => ({ left: 10, top: 10, width: 200, height: 80, right: 210, bottom: 90 });
-    doc.querySelector('.draw-ok').addEventListener('click', () => { drawConfirms++; doc.querySelectorAll('.cc-confirmation-popover-popover').forEach(d => d.remove()); });
-  });
-  const rookFen = (i) => `k7/8/8/${i > 0 ? i : ''}r${7 - i > 0 ? 7 - i : ''}/8/8/PPP5/4K3`;
-  const rookStep = (i) => setBoard(rookFen(i), [(i === 0 ? 7 : i) * 10 + 5, (i + 1) * 10 + 5]);
-
-  await newGame();
-  engineScore = { type: 'cp', value: 150 };   // vantagem: não é empate
-  setAuto(true);
-  for (let i = 0; i < 6; i++) { rookStep(i); await sleep(1400); }
-  check('M: com vantagem não oferece empate', drawClicks === 0, drawClicks);
-
-  await newGame();
-  engineScore = { type: 'cp', value: 10 };
-  setAuto(true);
-  let stepsM = 0;
-  for (let i = 0; i < 7 && drawClicks === 0; i++) { rookStep(i); stepsM++; await sleep(1400); }
-  check('M: final igual repetido: ofereceu empate (clicou 1 vez)', drawClicks === 1, drawClicks);
-  check('M: ofereceu depois de 3 a 5 lances iguais', stepsM >= 3 && stepsM <= 5, stepsM);
-  check('M: mostra "Empate oferecido"', /Empate oferecido/.test(statusText()), statusText());
-  const boardsBefore = boardTimes.filter(t => t > drawT).length;
-  await sleep(5500);
-  const after = boardTimes.filter(t => t > drawT);
-  check('M: confirmou a oferta na janela', drawConfirms === 1, drawConfirms);
-  check('M: não jogou durante a espera do empate', boardsBefore === 0, boardsBefore);
-  check('M: depois da espera joga o lance (3 a 4,5 s)', after.length >= 1 && after[0] - drawT >= 2900 && after[0] - drawT <= 4800, after.length + ' / ' + (after[0] - drawT));
-  for (let i = 0; i < 3; i++) { rookStep(i + 1); await sleep(1400); }
-  check('M: não oferece de novo logo em seguida', drawClicks === 1, drawClicks);
-
-  // N) Adversário oferece empate: aceita se for final igual; ignora se estou melhor
-  const offerHtml = '<div class="draw-offer-component">O adversário ofereceu empate <button class="acc">Aceitar</button><button>Recusar</button></div>';
-  doc.body.addEventListener('click', (e) => { if (e.target.classList && e.target.classList.contains('acc')) acceptClicks++; });
-  await newGame();
-  engineScore = { type: 'cp', value: 150 };
-  setBoard(rookFen(2), [25, 35]);
-  setAuto(true);
-  await sleep(1200);
-  doc.body.insertAdjacentHTML('beforeend', offerHtml);
-  await sleep(4800);
-  check('N: estou melhor: não aceita o empate', acceptClicks === 0, acceptClicks);
-  doc.querySelectorAll('.draw-offer-component').forEach(d => d.remove());
-
-  await newGame();
-  engineScore = { type: 'cp', value: 10 };
-  setBoard(rookFen(2), [25, 35]);
-  setAuto(true);
-  await sleep(1200);
-  doc.body.insertAdjacentHTML('beforeend', offerHtml);
-  await sleep(1000);
-  check('N: final igual: agenda aceitar', /Aceitando empate/.test(statusText()), statusText());
-  await sleep(4000);
-  check('N: final igual: aceitou o empate (1 clique)', acceptClicks === 1, acceptClicks);
-  doc.querySelectorAll('.draw-offer-component').forEach(d => d.remove());
-
-  await newGame();
-  engineScore = { type: 'cp', value: -300 };   // pior: empate é bom
-  setBoard(rookFen(3), [35, 45]);
-  setAuto(true);
-  await sleep(1200);
-  doc.body.insertAdjacentHTML('beforeend', offerHtml);
-  await sleep(5000);
-  check('N: posição pior: aceita o empate', acceptClicks === 2, acceptClicks);
-  doc.querySelectorAll('.draw-offer-component').forEach(d => d.remove());
-  setAuto(false);
-  engineScore = { type: 'cp', value: 80 };
-
-  // S) Modo manual: sugere desistir / oferecer empate no lugar do status da posição
-  const evalText = () => doc.querySelector('.cpp-eval-text') ? doc.querySelector('.cpp-eval-text').textContent : '';
-  setAuto(false);
-  setHuman(false);
-  await newGame();
-  resetCounters();
-  engineScore = { type: 'cp', value: -1800 };
-  setBoard('3qk3/8/8/3q4/8/8/PPPP1PPP/R3K3', [46, 45]);
-  await sleep(1800);
-  check('S: manual + posição perdida: mostra "Sugestão: desistir"', /Sugestão: desistir/.test(evalText()), evalText());
-  check('S: manual não desiste sozinho', resignClicks === 0 && boardClicks === 0, resignClicks + '/' + boardClicks);
-  check('S: resumo recolhido também sugere', /Sugestão: desistir/.test(doc.getElementById('cpp-mini-text').textContent), doc.getElementById('cpp-mini-text').textContent);
-  engineScore = { type: 'cp', value: 10 };
-  await newGame();
-  const drawBefore = drawClicks;
-  for (let i = 0; i < 6; i++) { rookStep(i); await sleep(1400); }
-  check('S: manual + final igual repetido: mostra "Sugestão: oferecer empate"', /Sugestão: oferecer empate/.test(evalText()), evalText());
-  check('S: manual não oferece empate sozinho', drawClicks === drawBefore, drawClicks + ' vs ' + drawBefore);
-  engineScore = { type: 'cp', value: 150 };
-  await newGame();
-  setBoard(rookFen(2), [25, 35]);
-  await sleep(1500);
-  check('S: sem motivo para empate/desistência, mostra o status normal', !/Sugestão/.test(evalText()), evalText());
-  engineScore = { type: 'cp', value: 80 };
-
   // T) Precisão da partida: reproduz a partida pela API, avalia com o motor e mostra as precisões
-  setAuto(false);
   const revBtn = doc.getElementById('cpp-review-btn');
   check('T: botão "Calcular precisão desta partida" existe', !!revBtn && /Calcular precisão/.test(revBtn.textContent));
   reviewEngines = 0;
@@ -692,7 +355,6 @@ win.eval(code);
   };
   const realRandom = win.Math.random;
   newGameUrl();
-  setAuto(false);
 
   // Q) Lista "Agressividade": Agressivo, Defensivo, Automático
   const styleSel = doc.getElementById('cpp-style-select');
@@ -706,8 +368,6 @@ win.eval(code);
   await sleep(300);
 
   // P) Profundidade automática: usa o histórico (4 vitórias seguidas => profundidade 2; derrota => 11)
-  setAuto(false);
-  setPace('smart');
   await newGame();
   const depthSelP = doc.getElementById('cpp-depth-select');
   check('P: opção "Automática" é a primeira da lista', /Automática/.test(depthSelP.options[0].textContent) && depthSelP.options[0].value === '0', depthSelP.options[0].textContent);
@@ -733,35 +393,17 @@ win.eval(code);
   check('P: voltar para profundidade fixa funciona', saved && saved.depth === 8, JSON.stringify(saved));
   setDepth(8);
 
-  // M1) Mate em 1 na tela, motor (simulado) indicando outro lance e rating baixo: o robô dá o mate (Dh8#)
+  // M1) Mate em 1 na tela, motor (simulado) indicando outro lance: a seta verde é o mate (Dg1-g8#)
   await newGame();
-  resetCounters();
   setDepth(1);
-  const logsM = []; const logOrig = win.console.log;
-  win.console.log = (...a) => { logsM.push(a.join(' ')); logOrig.apply(win.console, a); };
   engineScore = { type: 'cp', value: 30 };
   setBoard('k7/8/1K6/8/8/8/8/6Q1', [28, 18]);
-  setAuto(true);
   await sleep(4000);
-  win.console.log = logOrig;
-  check('M1: mate em 1: joga Dg1-g8 mesmo com o motor indicando outro lance', logsM.some(l => /Tentando jogar: g1g8/.test(l)), logsM.slice(-6).join(' | ') + ' // ' + statusText());
-  check('M1: não faz erro simulado em vez do mate', !logsM.some(l => /Erro simulado/.test(l)));
-  setAuto(false);
+  check('M1: mate em 1: a seta verde mostra o mate (#1)', Array.from(doc.querySelectorAll('.cpp-score-label')).some(l => l.textContent === '#1'), Array.from(doc.querySelectorAll('.cpp-score-label')).map(l => l.textContent).join(','));
   setDepth(8);
-
-  // Z) Jogada que não pegou (o tabuleiro não mudou depois dos cliques): tenta de novo sozinho
-  await newGame();
-  resetCounters();
-  engineScore = { type: 'cp', value: 30 };
-  setBoard('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR', [57, 55]);
-  setAuto(true);
-  await sleep(11000);
-  check('Z: lance que não pegou: tenta jogar de novo (mais de 1 tentativa)', boardClicks >= 2, boardClicks);
-  setAuto(false);
 
   // F) Partida nova com o tabuleiro recriado pela página (mesma posição inicial, agora de pretas):
   //    precisa reanalisar e voltar a desenhar as setas
-  setAuto(false);
   await newGame();
   await sleep(1500);
   const w3 = workers[workers.length - 1];
@@ -783,7 +425,6 @@ win.eval(code);
   check('G: painel removido pela página é recriado', !!doc.getElementById('chess-position-panel'));
 
   // H) Tabuleiro incompleto (início de partida montando, sem o rei preto): NÃO manda ao motor; completo: manda
-  setAuto(false);
   await newGame();
   await sleep(1200);
   let wH = workers[workers.length - 1];
@@ -818,7 +459,6 @@ win.eval(code);
   check('J: depois disso volta a analisar', wJ.posted.some(m => m.startsWith('go depth')), wJ.posted.join('|'));
 
   // K) Falha ao carregar o motor (fetch com erro): tenta de novo sozinho e volta a analisar
-  setAuto(false);
   await newGame();
   await sleep(1200);
   const RealWorker = win.Worker;
@@ -833,23 +473,12 @@ win.eval(code);
   check('K: motor volta a ficar pronto', /Pronto|Pensando|Conclu/.test(statusText()), statusText());
   for (let i = errors.length - 1; i >= 0; i--) if (/Erro no motor Stockfish/.test(errors[i])) errors.splice(i, 1);
 
-  // X) Painel recolhido mostra Automático/Manual
   const pnX = doc.getElementById('chess-position-panel');
-  const miniAuto = doc.getElementById('cpp-mini-auto');
-  check('X: painel recolhido tem botão Automático/Manual', !!miniAuto);
-  setAuto(true); await sleep(300);
-  check('X: botão mostra "Automático" quando ligado', miniAuto.textContent === 'Automático', miniAuto.textContent);
-  miniAuto.click(); await sleep(300);
-  check('X: clicar desliga a jogada automática (vira Manual)', saved && saved.autoMove === false && miniAuto.textContent === 'Manual', JSON.stringify(saved) + miniAuto.textContent);
-  miniAuto.click(); await sleep(300);
-  check('X: clicar de novo liga', saved && saved.autoMove === true && miniAuto.textContent === 'Automático');
   // Y) Interruptor geral (ícone da extensão): desliga tudo e volta ao ligar
-  setAuto(true); await sleep(200);
   const clicksAntes = clicks.nb;
   storageListener({ cppEnabled: { newValue: false } }, 'local');
   await sleep(500);
   check('Y: desligada: painel some', !doc.getElementById('chess-position-panel'));
-  check('Y: desligada: jogada automática desligada e salva', saved && saved.autoMove === false, JSON.stringify(saved));
   win.Math.random = () => 0;
   win.history.pushState({}, '', '/game/live/' + (++gameNo));
   showGameOver();

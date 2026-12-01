@@ -24,7 +24,7 @@ O Edge também aceita o mesmo pacote (Microsoft Edge Add-ons, sem taxa de regist
 2. **Primeiro envio é manual.** O automático só funciona para uma extensão que já existe na loja.
    - Gere o pacote: `node ferramentas/empacotar.mjs` → `dist/chess-analyzer-pro-<versão>.zip`
    - No painel da loja, "Novo item", envie o .zip.
-3. **Aba "Listagem":** nome, descrição curta e completa por idioma (copie de `loja/descricao.md`),
+3. **Aba "Listagem":** nome, descrição curta e completa por idioma (copie de `loja/descricao.md`, que já traz também os campos da aba de privacidade),
    ícone de 128 px (já está no pacote), **pelo menos 1 captura de tela** (1280×800 ou 640×400),
    imagem promocional pequena (440×280) e categoria.
 4. **Aba "Práticas de privacidade":**
@@ -68,6 +68,6 @@ Se você fizer um push sem subir a versão, o workflow avisa e não publica nada
   licença, siga o que ela exige (normalmente manter o aviso de autoria).
 - **Stockfish é GPLv3.** Mantenha o aviso do motor, deixe o código-fonte público (o link está na
   descrição) e cite o Stockfish.
-- **Chess.com.** O uso do motor e da jogada automática contra pessoas viola as regras deles; o aviso de
+- **Chess.com.** O uso de motor contra pessoas viola as regras deles; o aviso de
   uso está no texto da loja. A empresa pode denunciar a extensão, e a loja pode removê-la.
 - **Marca.** Não use o nome nem o logo do Chess.com no nome da extensão, no ícone ou nas imagens.

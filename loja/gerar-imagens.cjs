@@ -30,13 +30,15 @@ const head = integ.slice(0, integ.indexOf('\n(async () => {'));
 const main = `
 (async () => {
   await sleep(2600);
-  win.chrome.runtime.getManifest = () => ({ version: '1.10.3' });
+  win.chrome.runtime.getManifest = () => ({ version: JSON.parse(fs.readFileSync(SRC + '/manifest.json', 'utf8')).version });
   win.I18N.setLang('en');
   await sleep(800);
   const p = doc.getElementById('chess-position-panel');
   p.querySelector('.cpp-minimize').click();
   await sleep(3500);
   const pn = doc.getElementById('chess-position-panel');
+  pn.classList.remove('cpp-pinned', 'cpp-docked');   // na captura o painel flutua à direita
+  pn.querySelector('.cpp-engine-status').textContent = win.I18N.t('e.done');
   const st = doc.getElementById('cpp-lp-style');
   fs.writeFileSync(process.env.PAINEL_OUT, (st ? '<style>' + st.textContent + '</style>' : '') + pn.outerHTML);
   process.exit(0);
@@ -92,7 +94,7 @@ ul.f{list-style:none;margin-top:26px;font-size:22px;color:#e8e8e8;line-height:1.
 </style><div class="bg"></div>
 <div style="position:absolute;left:70px;top:150px;width:600px"><h1>Best moves on the board, <em>in real time</em></h1>
 <p class="sub">Stockfish runs inside your browser and draws arrows for the 3 best moves on Chess.com.</p>
-<ul class="f"><li>Evaluation bar and clear verdicts</li><li>Optional auto-play, adjustable pace</li><li>7 languages</li></ul></div>
+<ul class="f"><li>Evaluation bar and clear verdicts</li><li>Opening book with the most played moves</li><li>7 languages</li></ul></div>
 <div class="note">Meant for practice against bots. Using an engine against people violates Chess.com's rules. Use at your own risk.</div>
 ${painel}`);
 

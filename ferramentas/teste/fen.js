@@ -24,7 +24,7 @@ const sandbox = {
   location: { href: 'https://www.chess.com/game/live/123' },
   chrome: { runtime: { getURL: x => x, onMessage: { addListener() {} } } },
   MutationObserver: class { observe() {} },
-  window: { get location() { return sandbox.location; } }, Array, Object, Set, Math, parseInt,
+  window: { addEventListener() {}, get location() { return sandbox.location; } }, Array, Object, Set, Math, parseInt,
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);

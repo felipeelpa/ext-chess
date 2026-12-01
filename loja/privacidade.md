@@ -1,6 +1,6 @@
 # Política de privacidade — Analisador de Xadrez Pro
 
-*Última atualização: 20 de novembro de 2026.*
+*Última atualização: 1 de dezembro de 2026.*
 
 Esta página é o endereço de política de privacidade a informar na Chrome Web Store. Para ter um link
 público, publique-a com o GitHub Pages (veja `loja/COMO-PUBLICAR.md`).
@@ -12,9 +12,9 @@ de terceiros. Tudo roda no seu navegador.
 
 **O que a extensão lê.** Em páginas do Chess.com, ela lê o tabuleiro (posição das peças), o relógio, o
 seu nome de usuário e os nomes dos jogadores exibidos na página. Isso serve só para calcular os melhores
-lances, o nível de jogo e a precisão da partida.
+lances e a precisão da partida. A extensão só lê a página: não joga, não clica e não envia nada por você.
 
-**O que ela guarda.** Suas configurações (profundidade, ritmo, estilo, idioma) ficam no
+**O que ela guarda.** Suas configurações (profundidade, estilo, idioma) ficam no
 armazenamento local do navegador (`chrome.storage.local`), no seu computador. Nada disso sai dele.
 
 **Com quem ela se comunica.** Apenas com o próprio Chess.com (`chess.com` e `api.chess.com`), para ler
@@ -37,10 +37,10 @@ extensão não processa pagamentos.
 third parties. Everything runs in your browser.
 
 **What it reads.** On Chess.com pages it reads the board (piece positions), the clock, your username and
-the player names shown on the page. This is only used to calculate the best moves, the playing level and
-the game accuracy.
+the player names shown on the page. This is only used to calculate the best moves and the game
+accuracy. The extension only reads the page: it does not play, click or send anything for you.
 
-**What it stores.** Your settings (depth, pace, style, language) are kept in the browser's local
+**What it stores.** Your settings (depth, style, language) are kept in the browser's local
 storage (`chrome.storage.local`) on your computer. None of it leaves your computer.
 
 **Who it talks to.** Only Chess.com itself (`chess.com` and `api.chess.com`), to read public game data such

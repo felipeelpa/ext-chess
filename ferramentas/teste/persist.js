@@ -29,18 +29,13 @@ async function load() {
   win.Blob = class { constructor(p) { this.t = p.join(''); } };
   win.URL.createObjectURL = (b) => { const u = 'blob:f' + (++bn); blobs.set(u, b.t); return u; };
   win.Worker = class {
-    constructor(url) { this.timer = (blobs.get(url) || '').includes('/*cpp-timer*/'); this.t = new Map(); }
     terminate() {}
     postMessage(m) {
-      if (!this.timer) { const say = s => setTimeout(() => this.onmessage && this.onmessage({ data: s }), 5);
-        if (m === 'uci') say('uciok'); if (m === 'isready') say('readyok'); return; }
-      const { cmd, id, ms } = m;
-      if (cmd === 'timeout') { const h = setTimeout(() => { this.t.delete(id); this.onmessage && this.onmessage({ data: id }); }, ms); this.t.set(id, h); live.add(h); }
-      else if (cmd === 'interval') { const h = setInterval(() => this.onmessage && this.onmessage({ data: id }), ms); this.t.set(id, h); live.add(h); }
-      else if (cmd === 'clear') { clearTimeout(this.t.get(id)); clearInterval(this.t.get(id)); }
+      const say = s => setTimeout(() => this.onmessage && this.onmessage({ data: s }), 5);
+      if (m === 'uci') say('uciok'); if (m === 'isready') say('readyok');
     }
   };
-  win.fetch = async () => ({ ok: false, json: async () => ({}) });
+  win.fetch = async () => ({ ok: false, json: async () => ({}), text: async () => '// fake engine' });
   win.eval(lite);
   win.eval(i18n);
   win.eval(code);
@@ -50,11 +45,7 @@ async function load() {
 const st = win => {
   const d = win.document;
   return {
-    auto: d.querySelector('#auto-move-cb').checked,
-    mini: d.querySelector('#cpp-mini-auto').textContent,
-    human: d.querySelector('#cpp-human-cb').checked,
     style: d.querySelector('#cpp-style-select').value,
-    pace: d.querySelector('#cpp-pace-select').value,
     depth: d.querySelector('#cpp-depth-select').value,
   };
 };
@@ -63,29 +54,15 @@ const setv = (win, sel, v) => { const e = win.document.querySelector(sel); e.val
 (async () => {
   let w = await load();
   console.log('1ª carga', JSON.stringify(st(w)));
-  w.document.querySelector('#cpp-mini-auto').click();           // liga automático
-  w.document.querySelector('#cpp-human-cb').checked = true;
-  w.document.querySelector('#cpp-human-cb').dispatchEvent(new w.Event('change', { bubbles: true }));
   setv(w, '#cpp-style-select', 'defensive');
-  setv(w, '#cpp-pace-select', 'fast');
   setv(w, '#cpp-depth-select', '7');
   await sleep(100);
   killAll(); w.close();
   w = await load();
-  let s = st(w);
+  const s = st(w);
   console.log('2ª carga', JSON.stringify(s));
-  check('automático volta automático', s.auto && s.mini === 'Automático', JSON.stringify(s));
-  check('modo humano volta', s.human);
   check('estilo volta', s.style === 'defensive', s.style);
-  check('ritmo volta', s.pace === 'fast', s.pace);
   check('profundidade volta', s.depth === '7', s.depth);
-
-  w.document.querySelector('#cpp-mini-auto').click();           // volta para manual
-  await sleep(100);
-  killAll(); w.close();
-  w = await load();
-  s = st(w);
-  check('manual volta manual', !s.auto && s.mini === 'Manual', JSON.stringify(s));
   killAll(); w.close();
   console.log(fail ? fail + ' falha(s)' : 'Tudo OK');
   process.exit(fail ? 1 : 0);

@@ -3,6 +3,6 @@
     "message": "国际象棋分析器 Pro (Chess Analyzer) - 100%免费"
   },
   "extDesc": {
-    "message": "永久 100% 免费。在 Chess.com 上用 Stockfish 箭头显示最佳着法。适合与电脑对手练习，风险自负。"
+    "message": "100% 免费。在 Chess.com 上用 Stockfish 以箭头显示最佳着法，并提供评估条。适合练习和对战机器人。"
   }
 }

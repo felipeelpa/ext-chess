@@ -1,6 +1,6 @@
 // Analisador de Xadrez Pro - Script de conteúdo (Chess.com)
-// Análise com o motor Stockfish (3 melhores lances), setas no tabuleiro,
-// detecção de peças atacadas e jogada automática.
+// Análise com o motor Stockfish (3 melhores lances), setas no tabuleiro
+// e detecção de peças atacadas.
 
 (function () {
     'use strict';
@@ -27,7 +27,6 @@
     let isAnalyzing = false;
     // Tradução: textos da interface vêm de i18n.js (português é o padrão)
     const tr = (k, v) => (window.I18N ? window.I18N.t(k, v) : k);
-    const trSec = (ms) => (window.I18N ? window.I18N.num(ms / 1000, 1) : (ms / 1000).toFixed(1));
     let panelClosedByUser = false;
     let extEnabled = true;            // interruptor geral (ícone da extensão no navegador)
     let lastEngineMsgAt = 0;         // última mensagem recebida do motor (detecta motor travado)
@@ -36,7 +35,6 @@
     let analysisDepth = 12;
     let currentLines = [];
     let autoAnalyzeEnabled = false;
-    let autoMoveEnabled = false;
     let autoAnalyzeInterval = null;
     let currentAnalysisFEN = '';
     let lastGameId = null;
@@ -44,94 +42,6 @@
     let panelUpdateInterval = null;  // intervalo do updatePanel (cancelado ao fechar)
     let dragCleanup = null;          // remove listeners de arraste do document
     let lastPlacement = '';          // só a parte das peças do último FEN visto
-
-    // Segura um "lock" da página enquanto ela existe: o navegador não congela abas que seguram um lock
-    // (e a aba continua jogando em segundo plano).
-    try {
-        if (navigator.locks && navigator.locks.request) {
-            navigator.locks.request('cpp-keepalive', () => new Promise(() => { /* nunca solta */ })).catch(() => {});
-        }
-    } catch (e) { /* sem suporte: segue normal */ }
-
-    // ============= TEMPORIZADORES QUE FUNCIONAM EM SEGUNDO PLANO =============
-    // Com a aba em segundo plano (ou a janela encoberta), o navegador atrasa os setTimeout e
-    // setInterval da página (para 1 s e, depois de alguns minutos, 1 vez por minuto), e a jogada
-    // automática ficaria parada. Os temporizadores de um Web Worker não sofrem esse atraso,
-    // então a contagem do tempo é feita lá. Se o worker não puder ser criado, usa os nativos.
-    const timers = (function () {
-        const WORKER_CODE = `/*cpp-timer*/
-            const t = new Map();
-            self.onmessage = (e) => {
-                const { cmd, id, ms } = e.data;
-                if (cmd === 'timeout') t.set(id, setTimeout(() => { t.delete(id); self.postMessage(id); }, ms));
-                else if (cmd === 'interval') t.set(id, setInterval(() => self.postMessage(id), ms));
-                else if (cmd === 'clear') { clearTimeout(t.get(id)); clearInterval(t.get(id)); t.delete(id); }
-            };`;
-
-        let worker = null;
-        let failed = false;
-        let nextId = 1;
-        const entries = new Map();
-
-        function armNative(entry) {
-            if (entry.repeat) {
-                entry.native = setInterval(entry.fn, entry.ms);
-            } else {
-                entry.native = setTimeout(() => { entries.delete(entry.id); entry.fn(); }, entry.ms);
-            }
-        }
-
-        function fallbackToNative() {
-            failed = true;
-            if (worker) { try { worker.terminate(); } catch (e) { /* ignora */ } worker = null; }
-            entries.forEach(entry => { if (entry.native == null) armNative(entry); });
-        }
-
-        function ensureWorker() {
-            if (worker || failed) return worker;
-            try {
-                const blob = new Blob([WORKER_CODE], { type: 'application/javascript' });
-                worker = new Worker(URL.createObjectURL(blob));
-                worker.onmessage = (e) => {
-                    const entry = entries.get(e.data);
-                    if (!entry) return;
-                    if (!entry.repeat) entries.delete(entry.id);
-                    try { entry.fn(); } catch (err) { console.log('Erro no temporizador:', err); }
-                };
-                worker.onerror = fallbackToNative;
-            } catch (e) {
-                failed = true;
-                worker = null;
-            }
-            return worker;
-        }
-
-        function create(fn, ms, repeat) {
-            const entry = { id: nextId++, fn, ms, repeat, native: null };
-            entries.set(entry.id, entry);
-            const w = ensureWorker();
-            if (w) w.postMessage({ cmd: repeat ? 'interval' : 'timeout', id: entry.id, ms });
-            else armNative(entry);
-            return entry;
-        }
-
-        function clear(entry) {
-            if (!entry) return;
-            entries.delete(entry.id);
-            if (entry.native != null) {
-                clearTimeout(entry.native);
-                clearInterval(entry.native);
-            } else if (worker) {
-                worker.postMessage({ cmd: 'clear', id: entry.id });
-            }
-        }
-
-        return {
-            setTimeout: (fn, ms) => create(fn, ms, false),
-            setInterval: (fn, ms) => create(fn, ms, true),
-            clear
-        };
-    })();
 
     // ============= CONFIGURAÇÕES =============
     // Rating aproximado (estimativa) de cada profundidade do Stockfish. Varia com a versão do
@@ -153,25 +63,6 @@
         return tr('r.engine');
     }
 
-    // Ritmo da jogada automática.
-    //  - inteligente: o tempo depende da dificuldade do lance (óbvio = rápido, difícil = demora mais)
-    //  - rápido / normal / calmo: tempo médio fixo em segundos (com pequena variação aleatória)
-    const PACE_OPTIONS = [
-        { value: 'smart', get label() { return tr('pace.smart'); } },
-        { value: 'fast', get label() { return tr('pace.fast'); } },
-        { value: 'normal', get label() { return tr('pace.normal'); } },
-        { value: 'calm', get label() { return tr('pace.calm'); } }
-    ];
-    // O tempo de cada lance depende do tipo de partida (bullet, blitz ou rápida), lido do relógio.
-    // O ritmo escolhido só multiplica esse tempo.
-    const PACE_FACTOR = { smart: 1, fast: 0.6, normal: 1, calm: 1.8 };
-    const PACE_HINTS = {
-        get smart() { return tr('pace.hint.smart'); },
-        get fast() { return tr('pace.hint.fast'); },
-        get normal() { return tr('pace.hint.normal'); },
-        get calm() { return tr('pace.hint.calm'); }
-    };
-
     const STYLE_OPTIONS = [
         { value: 'aggressive', get label() { return tr('style.aggressive'); } },
         { value: 'defensive', get label() { return tr('style.defensive'); } },
@@ -182,24 +73,21 @@
         get defensive() { return tr('style.hint.defensive'); },
         get auto() { return tr('style.hint.auto'); }
     };
-    const DEFAULT_SETTINGS = { depth: 12, autoMove: false, pinned: true, pace: 'smart', humanMode: false, style: 'auto' };
+    const DEFAULT_SETTINGS = { depth: 12, pinned: true, style: 'auto' };
     let settings = { ...DEFAULT_SETTINGS };
 
     function sanitizeSettings(s) {
-        const out = { ...DEFAULT_SETTINGS, ...(s || {}) };
-        const d = parseInt(out.depth);
-        out.depth = d === 0 ? 0 : Math.min(MAX_DEPTH, Math.max(MIN_DEPTH, d || DEFAULT_SETTINGS.depth));   // 0 = automática
-        out.autoMove = !!out.autoMove;
-        out.pinned = out.pinned !== false;   // fixo na lateral (padrão) ou solto
-        out.humanMode = !!out.humanMode;
-        if (!PACE_OPTIONS.some(p => p.value === out.pace)) out.pace = DEFAULT_SETTINGS.pace;
-        if (!STYLE_OPTIONS.some(p => p.value === out.style)) out.style = DEFAULT_SETTINGS.style;
-        return out;
+        s = s || {};
+        const d = parseInt(s.depth);
+        return {
+            depth: d === 0 ? 0 : Math.min(MAX_DEPTH, Math.max(MIN_DEPTH, d || DEFAULT_SETTINGS.depth)),   // 0 = automática
+            pinned: s.pinned !== false,   // fixo na lateral (padrão) ou solto
+            style: STYLE_OPTIONS.some(p => p.value === s.style) ? s.style : DEFAULT_SETTINGS.style
+        };
     }
 
     function applySettings() {
         analysisDepth = settings.depth === 0 ? computeAutoDepth() : settings.depth;
-        autoMoveEnabled = settings.autoMove;
         if (settings.depth === 0) refreshHistory(false);
     }
 
@@ -325,7 +213,6 @@
         analysisDepth = d;
         syncSettingsUI();
         if (reanalyze && isEngineReady) {   // o histórico chegou com a análise já feita: refaz com a nova profundidade
-            cancelPendingMove();
             currentAnalysisFEN = '';
             lastFEN = '';
             analyzePosition();
@@ -665,11 +552,12 @@
     function handleOrphan() {
         if (orphaned) return;
         orphaned = true;
-        if (autoAnalyzeInterval) { timers.clear(autoAnalyzeInterval); autoAnalyzeInterval = null; }
-        if (panelUpdateInterval) { timers.clear(panelUpdateInterval); panelUpdateInterval = null; }
+        isAnalyzing = false;
+        isEngineReady = false;
+        if (autoAnalyzeInterval) { clearInterval(autoAnalyzeInterval); autoAnalyzeInterval = null; }
+        if (panelUpdateInterval) { clearInterval(panelUpdateInterval); panelUpdateInterval = null; }
         try { if (stockfishWorker) stockfishWorker.terminate(); } catch (e) { /* ignora */ }
         stockfishWorker = null;
-        cancelPendingMove();
         document.querySelectorAll('.cpp-best-move-arrow, .cpp-hanging-overlay').forEach(el => el.remove());
         updateEngineStatus(tr('e.extUpdated'));
         const container = document.querySelector('.cpp-analysis-lines');
@@ -722,40 +610,23 @@
 
                     updateEngineStatus(tr('e.done'));
 
-                    // Auto Move Logic (com tempo de "pensar" proporcional à dificuldade)
                     const moveMatch = msg.match(/bestmove\s+(\S+)/);
-                    // Lance a jogar: o melhor, ou (rating baixo) um lance de erro humano sorteado
-                    let engineBest = moveMatch && moveMatch[1] !== '(none)' ? moveMatch[1] : null;
+                    const engineBest =moveMatch && moveMatch[1] !== '(none)' ? moveMatch[1] : null;
                     const mateMove = findMateInOne(currentAnalysisFEN);
                     if (mateMove) {
-                        engineBest = mateMove;
                         const mateLine = currentLines.find(l => l && l.move === mateMove) ||
                             { depth: analysisDepth, score: { type: 'mate', value: 1 }, moves: [mateMove], move: mateMove };
-                        lastPlan = { best: mateLine, orange: null, red: null, profile: errorProfile(currentRating()), rating: currentRating(), style: 'mate' };
-                        lastBestMove = mateMove;
+                        lastPlan = { best: mateLine, orange: null, red: null };
                     } else {
-                        // Abertura: setas e lance vêm do livro (os 3 mais jogados por esse rating); fora dele, do motor
+                        // Abertura: as setas vêm do livro (os 3 lances mais jogados por esse rating); fora dele, do motor
                         const top = engineBest && bookTop3(currentAnalysisFEN, currentRating());
-                        if (top) {
-                            const bp = bookPlan(top, currentRating());
-                            lastPlan = bp.plan;
-                            lastBestMove = bp.move;
-                        } else {
-                            lastPlan = engineBest ? planCandidates(engineBest) : null;
-                            lastBestMove = engineBest ? chooseMoveWithErrors(engineBest, currentRating(), Math.random, lastPlan) : null;
-                        }
+                        lastPlan = top ? bookPlan(top) : engineBest ? planCandidates(engineBest) : null;
                     }
-                    // Setas = os mesmos três lances que a jogada automática pode jogar. Só aparecem
-                    // aqui, no fim da busca: durante ela nada é redesenhado, para as sugestões não
-                    // ficarem trocando na tela a cada profundidade.
+                    // As setas só aparecem aqui, no fim da busca: durante ela nada é redesenhado, para as
+                    // sugestões não ficarem trocando na tela a cada profundidade.
                     if (lastPlan) highlightAnalysisMoves(planArrowLines(lastPlan));
                     else if (currentLines.length > 0) highlightAnalysisMoves(currentLines);
-                    updateResignStreak();
-                    updateDrawStreak();
-                    displayAnalysisLines();   // com as contagens novas, mostra a sugestão (modo manual)
-                    if (lastBestMove && autoMoveEnabled) {
-                        scheduleAutoAction(lastBestMove);
-                    }
+                    displayAnalysisLines();
                 }
             };
 
@@ -764,14 +635,14 @@
                 console.log('Erro no motor Stockfish:', e);
                 updateEngineStatus(tr('e.error'));
                 // Motor morto: sobe outro em seguida (senão a análise ficaria parada para sempre)
-                timers.setTimeout(() => restartEngine('erro no worker'), 500);
+                setTimeout(() => restartEngine('erro no worker'), 500);
             };
 
             // Start UCI handshake
             stockfishWorker.postMessage('uci');
             // Se o motor não ficar pronto em 10 s, sobe outro
             const startingWorker = stockfishWorker;
-            timers.setTimeout(() => {
+            setTimeout(() => {
                 if (stockfishWorker === startingWorker && !isEngineReady) restartEngine('motor não ficou pronto');
             }, 10000);
 
@@ -782,7 +653,7 @@
                 handleOrphan();
             } else {
                 updateEngineStatus(tr('e.loadFail'));
-                timers.setTimeout(initStockfish, 3000);   // tenta de novo sozinho
+                setTimeout(initStockfish, 3000);   // tenta de novo sozinho
             }
         } finally {
             engineLoading = false;
@@ -831,375 +702,15 @@
     let oldDepth = 0;
     let analysisTurn = 'w'; // vez do FEN analisado (o placar do Stockfish é relativo a ela)
     let analysisStartedAt = 0;
-    let lastMoveAtAnalysis = null;
-    let pieceCountAtAnalysis = 32;
-    let pendingMoveTimer = null;
     let lastPlan = null;     // plano de lances da posição (verde/laranja/vermelho)
-    let lastBestMove = null; // melhor lance da posição analisada (para reagendar ao trocar o ritmo)
 
-    // ============= DESISTÊNCIA ("Modo humano", vale em qualquer ritmo) =============
-    // Quando a posição está perdida de vez (ex.: entregou a dama sem compensação), uma pessoa
-    // desiste em vez de continuar jogando. Critérios (todos juntos):
-    //  1) o motor aponta desvantagem de uns 8 peões ou mais (limite sorteado por partida) com perda real
-    //     de material no tabuleiro (pelo menos uma peça menor); ou o tabuleiro mostra mais de 5 pontos de
-    //     material a menos (dama ou torre e peça) com o motor apontando pelo menos 4,5 peões contra;
-    //  3) a situação se confirma em 2 lances seguidos seus, ou é gravíssima (dama de graça).
-    // Não depende da profundidade escolhida: a perda de material no tabuleiro (critério 2) já
-    // impede desistir por causa de um placar errado do motor em profundidade baixa.
-    // Com desvantagem de 5 peões a chance de virar o jogo é de cerca de 14% e, a partir de 9,
-    // de cerca de 3% (curva do Lichess, calibrada em partidas reais). Desistir com -5,6 e 3 pontos de
-    // material a menos foi cedo demais (testado numa partida real), por isso o limite subiu para -8.
     const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-    const RESIGN_MIN_MATERIAL = 3;          // diferença mínima de material (uma peça menor)
-    const RESIGN_BIG_MATERIAL = 5;          // mais que isso de material a menos (com o motor também contra) já basta
-    const RESIGN_BIG_MATERIAL_CP = -450;
-    const RESIGN_IMMEDIATE_CP = -900;       // dama de graça: desiste sem esperar a confirmação
-    const RESIGN_CONFIRMATIONS = 2;         // lances seguidos com a posição perdida
-    const RESIGN_MATE_IN = 3;               // mate contra em até 3 lances
-    const RESIGN_BUTTON_RE = /resign|abandon|desist|render-se/;
-    const RESIGN_CONFIRM_RE = /^(sim|yes|confirm|confirmar|resign|abandonar|desistir|ok)\b/;
-    const RESIGN_CANCEL_RE = /cancel|não|nao|^no\b|voltar|back/;
-
-    let resignedThisGame = false;
-    let resignStreak = 0;          // quantos lances seus seguidos já estavam perdidos
-    let resignStreakFEN = '';      // posição já contada (para não contar duas vezes)
-    // Limite sorteado a cada partida (entre -8 e -10 peões) para não desistir sempre no mesmo ponto
-    function pickResignThreshold() { return -(800 + Math.floor(Math.random() * 200)); }
-    let resignThresholdCp = pickResignThreshold();
-
-    function resetResignState() {
-        resignedThisGame = false;
-        resignStreak = 0;
-        resignStreakFEN = '';
-        resignThresholdCp = pickResignThreshold();
-    }
-
-    // Quanto o usuário está atrás em material (positivo = atrás)
-    function materialDeficit(positions) {
-        const userColor = isBoardFlipped() ? 'b' : 'w';
-        let mine = 0, theirs = 0;
-        for (const piece of Object.values(positions)) {
-            const v = PIECE_VALUES[piece.type[1]] || 0;
-            if (piece.color === userColor) mine += v; else theirs += v;
-        }
-        return theirs - mine;
-    }
-
     // Valor da avaliação do ponto de vista do usuário (positivo = vantagem dele)
     function userEvalValue() {
         const ev = lastWhiteEval;
         if (!ev) return null;
         return !isBoardFlipped() ? ev.value : -ev.value;
     }
-
-    // A posição atual está perdida? (critérios 1, 2 e 4)
-    function isLostPosition() {
-        const ev = lastWhiteEval;
-        const best = currentLines[0];
-        if (!ev || !best) return false;
-        const userValue = userEvalValue();
-        if (ev.type === 'mate') return userValue < 0 && Math.abs(ev.value) <= RESIGN_MATE_IN;
-        const deficit = materialDeficit(getBoardPosition());
-        return (userValue <= resignThresholdCp && deficit >= RESIGN_MIN_MATERIAL) || (userValue <= RESIGN_BIG_MATERIAL_CP && deficit > RESIGN_BIG_MATERIAL);
-    }
-
-    // Atualiza a contagem de lances seguidos perdidos (chamado uma vez por posição analisada)
-    function updateResignStreak() {
-        if (!isMyTurn() || currentAnalysisFEN === resignStreakFEN) return;
-        resignStreakFEN = currentAnalysisFEN;
-        resignStreak = isLostPosition() ? resignStreak + 1 : 0;
-    }
-
-    function shouldResign() {
-        if (!settings.humanMode || resignedThisGame || !isMyTurn()) return false;
-        if (!isLostPosition()) return false;
-        const userValue = userEvalValue();
-        const gravissima = lastWhiteEval.type === 'mate' || userValue <= RESIGN_IMMEDIATE_CP;
-        return gravissima || resignStreak >= RESIGN_CONFIRMATIONS;
-    }
-
-    // Link só é seguro se não sair da partida: artigos, perfis, notícias etc. nunca são clicados
-    function isSafeControl(el) {
-        if (el.tagName !== 'A') return true;
-        const h = el.getAttribute('href') || '';
-        return h === '' || h === '#' || /^(https?:\/\/[^/]*chess\.com)?\/(play|game|analysis)\b/.test(h);
-    }
-
-    function textOfControl(el) {
-        return [el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('data-cy'),
-            el.getAttribute('data-test'), el.textContent].filter(Boolean).join(' ').trim().toLowerCase();
-    }
-
-    // Procura um botão pelo texto/atributos. Prefere elementos visíveis (com tamanho na tela).
-    function findControl(textRe, inside, ignoreDialogs, exclude, onlyVisible) {
-        const root = inside || document;
-        const candidates = Array.from(root.querySelectorAll('button, [role="button"], a'))
-            .filter(isSafeControl)
-            .filter(el => !el.closest('#chess-position-panel'))
-            .filter(el => el !== exclude && !(exclude && exclude.contains(el)))
-            .filter(el => !(ignoreDialogs && el.closest('[role="dialog"]')))
-            .filter(el => (el.textContent || '').trim().length <= 40)
-            .filter(el => { const t = textOfControl(el); return textRe.test(t) && !RESIGN_CANCEL_RE.test(t); });
-        const visible = candidates.filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
-        if (onlyVisible) return visible[0] || null;
-        return (visible[0] || candidates[0]) || null;
-    }
-
-    // Botão "Abandonar" da partida (fora de janelas de confirmação)
-    function findResignButton() {
-        if (gameIsOver()) return null;   // partida acabou: "Por Desistência" é só o resultado, não um botão
-        return findControl(RESIGN_BUTTON_RE, document, true);
-    }
-
-    // Confirmação: primeiro numa janela/diálogo; se o site usar outro formato (confirmação na
-    // própria página), procura um botão visível de confirmação que não seja o de abandonar.
-    const RESIGN_CONFIRM_ANYWHERE_RE = /^(sim|yes|confirmar|confirm|desistir|resign|abandonar)\b/;
-
-    function findConfirmButton(resignBtn) {
-        const dialogs = document.querySelectorAll('[role="dialog"], [class*="modal"], [class*="dialog"], [class*="confirm"]');
-        for (const d of dialogs) {
-            const el = findControl(RESIGN_CONFIRM_RE, d, false, resignBtn);
-            if (el) return el;
-        }
-        return findControl(RESIGN_CONFIRM_ANYWHERE_RE, document, false, resignBtn, false);
-    }
-
-    // Pop-up "Tem certeza?" do próprio site (Cancelar + confirmar): clica no botão que NÃO é o de cancelar,
-    // seja qual for o texto dele. wantRe/skipRe escolhem o assunto (empate x desistência) pelo texto do pop-up.
-    function clickSiteConfirm(wantRe, skipRe) {
-        for (const p of document.querySelectorAll('[class*="confirmation-popover-popover"]')) {
-            const r = p.getBoundingClientRect();
-            const txt = (p.textContent || '').toLowerCase();
-            if (r.width <= 0 || r.height <= 0 || (wantRe && !wantRe.test(txt)) || (skipRe && skipRe.test(txt))) continue;
-            const btns = Array.from(p.querySelectorAll('button')).filter(b => !RESIGN_CANCEL_RE.test(textOfControl(b)));
-            if (btns.length) { btns[btns.length - 1].click(); return true; }
-        }
-        return false;
-    }
-
-    function confirmResign(attempt, resignBtn) {
-        if (clickSiteConfirm(null, /draw|empate/)) return;
-        const btn = findConfirmButton(resignBtn);
-        if (btn) { btn.click(); return; }
-        // Sem confirmação ainda: tenta de novo algumas vezes (pode nem existir)
-        if (attempt < 4) timers.setTimeout(() => confirmResign(attempt + 1, resignBtn), 500);
-    }
-
-    function resignGame() {
-        const btn = findResignButton();
-        if (!btn) {
-            console.log('[Jogada automática] Botão de abandonar não encontrado; jogando o melhor lance.');
-            updateEngineStatus(tr('e.noResignBtn'));
-            if (lastBestMove) scheduleAutoMove(lastBestMove);
-            return;
-        }
-        resignedThisGame = true;
-        console.log('[Jogada automática] Desvantagem enorme: abandonando a partida.');
-        btn.click();
-        timers.setTimeout(() => confirmResign(1, btn), 700);
-    }
-
-    // Uma pessoa pensa um pouco antes de desistir
-    function scheduleResign() {
-        cancelPendingMove();
-        const k = timeControlKind();
-        let sec = k === 'bullet' ? 0.6 + Math.random() : k === 'blitz' ? 1.2 + Math.random() * 2 : 2.5 + Math.random() * 4.5;
-        const remaining = getMyClockSeconds();
-        if (remaining !== null) sec = Math.min(sec, Math.max(1, remaining * 0.2));
-        const fenAtSchedule = currentAnalysisFEN;
-        const wait = Math.max(300, sec * 1000 - (Date.now() - analysisStartedAt));
-        updateEngineStatus(tr('e.resigning', { s: trSec(wait) }));
-
-        pendingMoveTimer = timers.setTimeout(() => {
-            pendingMoveTimer = null;
-            if (!autoMoveEnabled || !shouldResign()) return;   // ainda perdido e ainda ligado?
-            if (positionToFEN(getBoardPosition()) !== fenAtSchedule) return;
-            resignGame();
-        }, wait);
-    }
-
-    // ============= EMPATE =============
-    // Só em final de jogo equilibrado, com cara de empate de verdade:
-    //  - até 14 peças no tabuleiro (reis incluídos) e avaliação dentro de ±0,25 peão;
-    //  - a igualdade se repete em 3 a 5 lances seguidos seus (sorteado por partida);
-    //  - no máximo 2 ofertas por partida, e nada de oferta em bullet.
-    // Oferece o empate, espera 3 a 4 s pela resposta e, se o jogo seguir, joga o lance.
-    // Também aceita o empate oferecido pelo adversário quando a posição pede (igual no final,
-    // ou posição pior para mim).
-    const DRAW_MAX_PIECES = 14;
-    const DRAW_EQUAL_CP = 25;
-    const DRAW_BUTTON_RE = /\b(draw|empate|oferecer empate|offer draw)\b|½|1\/2/;
-    const DRAW_CONFIRM_RE = /^(sim|yes|confirmar|confirm|oferecer|offer|ok)\b/;
-    const DRAW_ACCEPT_RE = /\b(aceitar|accept)\b/;
-    const DRAW_CONTEXT_RE = /draw|empate/;
-
-    let drawOffers = 0;            // ofertas feitas nesta partida
-    let drawStreak = 0;            // lances seguidos meus com a posição igual
-    let drawStreakFEN = '';
-    let drawNeeded = 3;
-    let drawAcceptTimer = null;
-    let drawAcceptedAt = 0;        // evita clicar duas vezes no mesmo "Aceitar"
-    function pickDrawNeeded() { return 3 + Math.floor(Math.random() * 3); }
-
-    function resetDrawState() {
-        seenPositions.clear();
-        lastSeenKey = '';
-        drawOffers = 0;
-        drawStreak = 0;
-        drawStreakFEN = '';
-        drawNeeded = pickDrawNeeded();
-        drawAcceptedAt = 0;
-        if (drawAcceptTimer) { timers.clear(drawAcceptTimer); drawAcceptTimer = null; }
-    }
-
-    function pieceCountOnBoard() { return Object.keys(getBoardPosition()).length; }
-
-    function isEqualEndgame() {
-        const ev = lastWhiteEval;
-        if (!ev || ev.type !== 'cp' || !currentLines[0]) return false;
-        if (pieceCountOnBoard() > DRAW_MAX_PIECES) return false;
-        return Math.abs(userEvalValue()) <= DRAW_EQUAL_CP;
-    }
-
-    function updateDrawStreak() {
-        if (!isMyTurn() || currentAnalysisFEN === drawStreakFEN) return;
-        drawStreakFEN = currentAnalysisFEN;
-        if (isEqualEndgame()) drawStreak++;
-        else if (drawStreak > 0) drawStreak = 0;
-    }
-
-    function shouldOfferDraw() {
-        if (!autoMoveEnabled || !isMyTurn() || drawOffers >= 2) return false;
-        if (timeControlKind() === 'bullet') return false;
-        return drawStreak >= drawNeeded && isEqualEndgame();
-    }
-
-    // Prefere elementos visíveis; sem nenhum visível, usa o primeiro que existir
-    function pickVisible(list) {
-        return list.find(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) || list[0] || null;
-    }
-
-    // Botão de oferecer empate (ignora "recusar", "cancelar" e botões já dentro de janelas)
-    function findDrawButton() {
-        if (findDrawAcceptButton()) return null;   // o adversário é quem ofereceu: não mexe
-        const list = Array.from(document.querySelectorAll('button, [role="button"], a'))
-            .filter(isSafeControl)
-            .filter(el => !el.closest('#chess-position-panel') && !el.closest('[role="dialog"]'))
-            .filter(el => (el.textContent || '').trim().length <= 20)
-            .filter(el => { const t = textOfControl(el); return DRAW_BUTTON_RE.test(t) && !/recus|decline|reject|cancel|aceit|accept/.test(t); });
-        return pickVisible(list);
-    }
-
-    function confirmDrawOffer(attempt, drawBtn) {
-        if (clickSiteConfirm(DRAW_CONTEXT_RE)) return;
-        const dialogs = document.querySelectorAll('[role="dialog"], [class*="modal"], [class*="dialog"], [class*="confirm"], [class*="popover"]');
-        for (const d of dialogs) {
-            // só janelas que falam de empate (não confundir com outra confirmação aberta na página)
-            const about = DRAW_CONTEXT_RE.test((d.textContent || '').toLowerCase());
-            const el = findControl(about ? DRAW_CONFIRM_RE : /^(oferecer|offer)/, d, false, drawBtn);
-            if (el) { el.click(); return; }
-        }
-        if (attempt < 6) timers.setTimeout(() => confirmDrawOffer(attempt + 1, drawBtn), 400);
-    }
-
-    // Oferece o empate e espera 3 a 4 s; depois joga o lance (se o jogo continuar)
-    function offerDrawThenMove(bestMove) {
-        cancelPendingMove();
-        drawOffers++;
-        drawStreak = -5;   // só volta a oferecer depois de vários lances
-        const btn = findDrawButton();
-        if (!btn) {
-            console.log('[Jogada automática] Botão de empate não encontrado; jogando o melhor lance.');
-            scheduleAutoMove(bestMove);
-            return;
-        }
-        console.log('[Jogada automática] Posição de empate: oferecendo empate.');
-        btn.click();
-        timers.setTimeout(() => confirmDrawOffer(1, btn), 500);
-        const fenAtOffer = currentAnalysisFEN;
-        const wait = 3000 + Math.random() * 1000;
-        updateEngineStatus(tr('e.drawOffered', { s: trSec(wait) }));
-        pendingMoveTimer = timers.setTimeout(() => {
-            pendingMoveTimer = null;
-            if (!autoMoveEnabled) return;
-            if (positionToFEN(getBoardPosition()) !== fenAtOffer) return;   // o jogo mudou
-            scheduleAutoMove(bestMove);
-        }, wait);
-    }
-
-    // Botão "Aceitar" de um empate oferecido pelo adversário (ou null)
-    function findDrawAcceptButton() {
-        const candidates = Array.from(document.querySelectorAll('button, [role="button"], a'))
-            .filter(isSafeControl)
-            .filter(el => !el.closest('#chess-position-panel'))
-            .filter(el => DRAW_ACCEPT_RE.test(textOfControl(el)) && (el.textContent || '').trim().length <= 40);
-        const shown = candidates.filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
-        for (const el of (shown.length ? shown : candidates)) {
-            let node = el;
-            for (let i = 0; i < 4 && node; i++, node = node.parentElement) {
-                if (DRAW_CONTEXT_RE.test((node.textContent || '').toLowerCase()) && (node.textContent || '').length < 200) return el;
-            }
-        }
-        return null;
-    }
-
-    function shouldAcceptDraw() {
-        const ev = lastWhiteEval;
-        if (!ev || !currentLines[0]) return false;
-        const v = userEvalValue();
-        if (ev.type === 'mate') return v < 0;
-        if (v <= -120) return true;                                   // pior: empate é bom negócio
-        return Math.abs(v) <= 40 && pieceCountOnBoard() <= DRAW_MAX_PIECES;
-    }
-
-    // Chamado a cada 500 ms: se o adversário ofereceu empate e a posição pede, aceita como uma pessoa
-    function checkDrawOffer() {
-        if (!autoMoveEnabled || drawAcceptTimer || Date.now() - drawAcceptedAt < 15000) return;
-        const btn = findDrawAcceptButton();
-        if (!btn || !shouldAcceptDraw()) return;
-        const wait = 1200 + Math.random() * 2300;
-        updateEngineStatus(tr('e.acceptDraw', { s: trSec(wait) }));
-        drawAcceptTimer = timers.setTimeout(() => {
-            drawAcceptTimer = null;
-            if (!autoMoveEnabled) return;
-            const b = findDrawAcceptButton();
-            if (b && shouldAcceptDraw()) { console.log('[Jogada automática] Aceitando o empate oferecido.'); drawAcceptedAt = Date.now(); b.click(); }
-        }, wait);
-    }
-
-    // Modo manual (jogada automática desligada): em vez de agir, o painel SUGERE desistir ou oferecer
-    // empate, com os mesmos critérios da jogada automática.
-    function manualSuggestion() {
-        if (autoMoveEnabled || !isMyTurn()) return null;
-        const ev = lastWhiteEval;
-        if (!ev || !currentLines[0]) return null;
-        if (isLostPosition()) {
-            const grave = ev.type === 'mate' || userEvalValue() <= RESIGN_IMMEDIATE_CP;
-            if (grave || resignStreak >= RESIGN_CONFIRMATIONS) return { kind: 'resign', text: tr('a.sugResign') };
-        }
-        if (timeControlKind() !== 'bullet' && drawStreak >= drawNeeded && isEqualEndgame()) {
-            return { kind: 'draw', text: tr('a.sugDraw') };
-        }
-        return null;
-    }
-
-    // Decide entre desistir, oferecer empate ou jogar o melhor lance
-    function scheduleAutoAction(bestMove) {
-        if (shouldResign()) scheduleResign();
-        else if (shouldOfferDraw()) offerDrawThenMove(bestMove);
-        else scheduleAutoMove(bestMove);
-    }
-
-    // ============= AUTO-MOVE: TEMPO DE "PENSAR" =============
-    function cancelPendingMove() {
-        if (pendingMoveTimer) { timers.clear(pendingMoveTimer); pendingMoveTimer = null; }
-    }
-
-    function isMyTurn() {
-        const amPlayingWhite = !isBoardFlipped();
-        return amPlayingWhite ? analysisTurn === 'w' : analysisTurn === 'b';
-    }
-
     // Segundos que restam no meu relógio (parte de baixo), ou null se não achar.
     function getMyClockSeconds() {
         try {
@@ -1213,31 +724,6 @@
         } catch (e) {
             return null;
         }
-    }
-
-    // Dificuldade 0..1 da decisão: lance óbvio = baixa, várias opções parecidas = alta.
-    function computeComplexity(bestMove) {
-        const lines = currentLines.filter(Boolean);
-        const cp = (s) => !s ? 0 : (s.type === 'mate' ? (s.value > 0 ? 10000 : -10000) : s.value);
-
-        let complexity;
-        if (lines.length < 2) {
-            complexity = 0.1; // só existe um lance razoável (forçado)
-        } else {
-            const gap = cp(lines[0].score) - cp(lines[1].score);
-            complexity = gap >= 300 ? 0.1 : gap >= 150 ? 0.25 : gap >= 60 ? 0.5 : gap >= 25 ? 0.75 : 1;
-        }
-
-        // Recaptura na casa do último lance do adversário: decisão rápida
-        if (lastMoveAtAnalysis && lastMoveAtAnalysis.to === bestMove.substring(2, 4)) {
-            complexity = Math.max(0.1, complexity - 0.3);
-        }
-        // Abertura (quase todas as peças no tabuleiro): jogadas conhecidas, mais rápidas
-        if (pieceCountAtAnalysis >= 30) complexity *= 0.5;
-        // Posição já decidida: não precisa pensar muito
-        if (lines[0] && Math.abs(cp(lines[0].score)) >= 600) complexity *= 0.6;
-
-        return Math.min(1, Math.max(0, complexity));
     }
 
     // ============= TIPO DE PARTIDA =============
@@ -1263,196 +749,19 @@
         return 'rapid';
     }
 
-    // Tempo típico (s) de um lance comum, e teto, por tipo de partida
-    const TIME_BY_KIND = {
-        bullet: { median: 0.3, cap: 2.5, floor: 0.12 },
-        blitz: { median: 0.65, cap: 6, floor: 0.25 },
-        rapid: { median: 1.6, cap: 14, floor: 0.4 }
-    };
-
-    // Número aleatório com distribuição normal (Box-Muller)
-    function gaussian() {
-        const u = 1 - Math.random(), v = Math.random();
-        return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-    }
-
-    // Lance "excelente": o melhor lance do motor, silencioso (sem captura), muito melhor que o
-    // segundo colocado, fora da abertura e sem ser uma recaptura. Só esse tipo faz a pessoa pensar.
-    function isStandoutMove(move) {
-        const lines = currentLines.filter(l => l && l.move);
-        if (lines.length < 2 || lines[0].move !== move) return false;
-        const cp = (s) => !s ? 0 : (s.type === 'mate' ? (s.value > 0 ? 10000 : -10000) : s.value);
-        const best = cp(lines[0].score);
-        const gap = best - cp(lines[1].score);
-        if (gap < 110) return false;
-        if (best >= 900 && lines[0].score.type !== 'mate') return false;   // já ganho: lance simples
-        if (pieceCountAtAnalysis >= 30) return false;                      // abertura
-        const to = move.substring(2, 4);
-        if (lastMoveAtAnalysis && lastMoveAtAnalysis.to === to) return false;
-        const positions = getBoardPosition();
-        if (positions[to]) return false;                                   // captura
-        return true;
-    }
-
-    // Tempo total (ms) desde o início da análise até clicar no lance.
-    function computeThinkTime(bestMove) {
-        noteClock();
-        const kind = TIME_BY_KIND[timeControlKind()];
-        const engineBest = currentLines.find(l => l && l.move);
-        const isError = !!engineBest && engineBest.move !== bestMove && !(lastPlan && lastPlan.best && lastPlan.best.move === bestMove);   // lance de erro simulado
-
-        let mult;
-        if (isError) {
-            mult = 0.6;                                      // erro sai rápido
-        } else if (isStandoutMove(bestMove)) {
-            mult = 3 + Math.random() * 1.5;                  // lance excelente: pensa um pouco mais
-        } else {
-            mult = 0.45 + computeComplexity(bestMove) * 0.75; // simples = bem rápido
-        }
-        mult *= PACE_FACTOR[settings.pace] || 1;
-
-        // Variação aleatória (log-normal): a maioria perto da mediana, alguns bem mais rápidos
-        // ou mais lentos, para os tempos nunca seguirem um padrão fixo
-        let noise = Math.exp(0.4 * gaussian());
-        noise = Math.min(2.6, Math.max(0.45, noise));
-        let sec = kind.median * mult * noise;
-
-        // Pouco tempo no relógio: joga mais rápido
-        const remaining = getMyClockSeconds();
-        if (remaining !== null) {
-            if (remaining < 10) sec *= 0.4;
-            else if (remaining < 30) sec *= 0.65;
-            sec = Math.min(sec, remaining * 0.1);
-        }
-        sec = Math.min(sec, kind.cap);
-        if (pieceCountOnBoard() >= 30) sec = Math.min(sec, 1.4);   // abertura: joga rápido
-        if (lastPlan && lastPlan.style === 'mate') sec = Math.min(sec, 0.9);   // mate óbvio: não fica pensando
-        return Math.max(kind.floor, sec) * 1000;
-    }
-
-    // ============= ERROS HUMANOS (jogar na força do rating escolhido) =============
-    // Mesmo com profundidade baixa o Stockfish joga bem (enxerga capturas e táticas curtas), então
-    // a profundidade sozinha não reproduz o rating. Para a jogada automática ficar na força
-    // escolhida, quanto menor o rating, mais ela escolhe de propósito um lance pior entre os
-    // candidatos do motor (imprecisão) e, mais raramente, um erro grave.
-    // Colunas: rating, chance de imprecisão por lance, perda máxima da imprecisão (centipeões),
-    // chance de erro grave por lance.
-    // Medida em partidas reais do Chess.com de cada tipo (100 partidas por faixa, lances 13 em diante, Stockfish 19 em profundidade 10;
-    // faixa sem partidas suficientes copia a de baixo; gerada por ferramentas/livro/tabela.mjs):
-    // [rating, chance de laranja quando não for vermelho, perda máx. do laranja (cp), chance de vermelho]. Verde = perda < 25 cp;
-    // laranja = 25 a 120 cp; vermelho = mais de 120 cp. 
-    // Uma tabela por tipo de partida (bullet, blitz, rápida, diária): cada uma medida só com partidas daquele tipo.
-    const ERROR_TABLES = { bullet: null, blitz: null, rapid: null, daily: null };
-    ERROR_TABLES.bullet = [
-        [800, 0.396, 120, 0.307],
-        [1000, 0.418, 120, 0.256],
-        [1200, 0.384, 120, 0.257],
-        [1400, 0.363, 120, 0.203],
-        [1600, 0.366, 120, 0.212],
-        [1800, 0.367, 120, 0.171],
-        [1950, 0.356, 120, 0.218],
-        [2100, 0.357, 120, 0.198],
-        [2250, 0.344, 120, 0.167],
-        [2400, 0.336, 120, 0.173],
-        [2500, 0.306, 120, 0.151],
-        [2600, 0.295, 120, 0.122],
-        [2700, 0.312, 120, 0.12],
-        [2800, 0.295, 120, 0.144],
-        [2900, 0.348, 120, 0.136],
-        [3000, 0.311, 120, 0.099],
-        [3100, 0.155, 120, 0.05],
-        [3200, 0, 0, 0]
-    ];
-    ERROR_TABLES.blitz = [
-        [800, 0.371, 120, 0.283],
-        [1000, 0.392, 120, 0.247],
-        [1200, 0.363, 120, 0.189],
-        [1400, 0.35, 120, 0.178],
-        [1600, 0.374, 120, 0.186],
-        [1800, 0.354, 120, 0.141],
-        [1950, 0.361, 120, 0.158],
-        [2100, 0.311, 120, 0.148],
-        [2250, 0.307, 120, 0.125],
-        [2400, 0.304, 120, 0.125],
-        [2500, 0.279, 120, 0.108],
-        [2600, 0.253, 120, 0.08],
-        [2700, 0.245, 120, 0.088],
-        [2800, 0.242, 120, 0.082],
-        [2900, 0.246, 120, 0.067],
-        [3000, 0.239, 120, 0.069],
-        [3100, 0.119, 120, 0.035],
-        [3200, 0, 0, 0]
-    ];
-    ERROR_TABLES.rapid = [
-        [800, 0.378, 120, 0.277],
-        [1000, 0.392, 120, 0.206],
-        [1200, 0.364, 120, 0.217],
-        [1400, 0.345, 120, 0.188],
-        [1600, 0.353, 120, 0.155],
-        [1800, 0.318, 120, 0.147],
-        [1950, 0.3, 120, 0.135],
-        [2100, 0.297, 120, 0.133],
-        [2250, 0.296, 120, 0.107],
-        [2400, 0.263, 120, 0.094],
-        [2500, 0.256, 120, 0.071],
-        [2600, 0.219, 120, 0.049],
-        [2700, 0.225, 120, 0.053],
-        [2800, 0.211, 120, 0.055],
-        [2900, 0.211, 120, 0.055],
-        [3000, 0.211, 120, 0.055],
-        [3100, 0.105, 120, 0.028],
-        [3200, 0, 0, 0]
-    ];
-    ERROR_TABLES.daily = [
-        [800, 0.398, 120, 0.294],
-        [1000, 0.384, 120, 0.218],
-        [1200, 0.343, 120, 0.16],
-        [1400, 0.327, 120, 0.143],
-        [1600, 0.302, 120, 0.11],
-        [1800, 0.274, 120, 0.097],
-        [1950, 0.206, 120, 0.056],
-        [2100, 0.224, 120, 0.045],
-        [2250, 0.206, 120, 0.06],
-        [2400, 0.203, 120, 0.027],
-        [2500, 0.203, 120, 0.027],
-        [2600, 0.203, 120, 0.027],
-        [2700, 0.203, 120, 0.027],
-        [2800, 0.203, 120, 0.027],
-        [2900, 0.203, 120, 0.027],
-        [3000, 0.203, 120, 0.027],
-        [3100, 0.102, 120, 0.013],
-        [3200, 0, 0, 0]
-    ];
+    // ============= CLASSIFICAÇÃO DOS LANCES (cores das setas) =============
+    // Verde = melhor lance (ou perda < 25 cp); laranja = lance intermediário (25 a 120 cp);
+    // vermelho = lance ruim (mais de 120 cp, no máximo uma dama).
     const MIN_INACCURACY_LOSS = 25;   // abaixo disso o lance é equivalente ao melhor
-    const BLUNDER_MAX_LOSS = 900;     // o erro grave perde, no máximo, uma dama
-    const CANDIDATES_WITH_ERRORS = 8; // lances candidatos pedidos ao motor quando há erros
-
-    function errorProfile(rating) {
-        const t = ERROR_TABLES[bookKind()];
-        const row = (r) => ({ inaccuracy: r[1], maxLoss: r[2], blunder: r[3] });
-        if (rating <= t[0][0]) return row(t[0]);
-        if (rating >= t[t.length - 1][0]) return row(t[t.length - 1]);
-        for (let i = 0; i < t.length - 1; i++) {
-            const a = t[i], b = t[i + 1];
-            if (rating >= a[0] && rating <= b[0]) {
-                const f = (rating - a[0]) / (b[0] - a[0]);
-                const mix = (x, y) => x + (y - x) * f;
-                return { inaccuracy: mix(a[1], b[1]), maxLoss: mix(a[2], b[2]), blunder: mix(a[3], b[3]) };
-            }
-        }
-        return row(t[t.length - 1]);
-    }
+    const MAX_INACCURACY_LOSS = 120;  // acima disso o lance é vermelho
+    const BLUNDER_MAX_LOSS = 900;     // o vermelho perde, no máximo, uma dama
+    const CANDIDATES = 8;             // lances candidatos pedidos ao motor
 
     function currentRating() {
         return DEPTH_RATINGS[analysisDepth] || DEPTH_RATINGS[MAX_DEPTH];
     }
 
-    // Quantos lances candidatos pedir ao motor (mais candidatos = mais opções para errar)
-    function engineMultiPV() {
-        return CANDIDATES_WITH_ERRORS;   // sempre vários candidatos: erros e agressividade escolhem entre eles
-    }
-
-    // ============= ESTILO DE JOGO (vale para qualquer rating e para a jogada automática) =============
+    // ============= ESTILO DE JOGO (vale para qualquer rating) =============
     // Agressivo: entre os lances quase tão bons quanto o melhor, prefere xeques e capturas.
     // Defensivo: prefere tirar peça de ataque, rocar e ir para casas seguras.
     // Automático: à frente ataca, atrás defende, igualado joga normal.
@@ -1735,12 +1044,9 @@
     }
 
     // Plano de lances da posição: verde = melhor lance, laranja = lance intermediário (imprecisão),
-    // vermelho = lance ruim (erro). São EXATAMENTE os lances que a jogada automática pode jogar, e as
-    // setas do tabuleiro mostram esses mesmos três, para o modo manual e o automático combinarem.
-    // Regras de humanidade: nunca deixa de capturar uma peça óbvia para fazer outro lance (o erro
-    // humano típico é capturar do jeito errado), nunca leva mate, nunca subpromove.
+    // vermelho = lance ruim (erro). As setas do tabuleiro mostram esses três.
+    // Regras: nunca deixa de capturar uma peça óbvia para fazer outro lance, nunca leva mate, nunca subpromove.
     function planCandidates(bestMove, rating = currentRating(), rng = Math.random) {
-        const profile = errorProfile(rating);
         const lines = currentLines.filter(l => l && l.move);
         if (lines.length < 1) return null;
 
@@ -1832,17 +1138,15 @@
         };
 
         // Laranja: perda pequena (lances levemente piores são mais prováveis). Vermelho: bem pior.
-        // Mesmo com rating alto (que quase não erra) as setas mostram os dois, para o modo manual.
-        const maxLoss = Math.max(profile.maxLoss, 120);
-        const mild = options.filter(o => o.loss >= MIN_INACCURACY_LOSS && o.loss <= maxLoss);
-        const bad = options.filter(o => o.loss > maxLoss && o.loss <= BLUNDER_MAX_LOSS);
+        const mild = options.filter(o => o.loss >= MIN_INACCURACY_LOSS && o.loss <= MAX_INACCURACY_LOSS);
+        const bad = options.filter(o => o.loss > MAX_INACCURACY_LOSS && o.loss <= BLUNDER_MAX_LOSS);
         let orange = mild.length ? pickWeighted(mild, (x) => (x.boost || 1) / (1 + x.loss / 60)) : null;
         let red = bad.length ? pickWeighted(bad, (x) => x.boost || 1) : null;
         // Sem opção na faixa: usa o que houver (o pior para o vermelho, o seguinte para o laranja)
         const rest = options.slice().sort((x, y) => x.loss - y.loss);
         if (!orange) orange = rest.find(o => o !== red && o.loss < (red ? red.loss : Infinity)) || null;
         if (!red) red = rest.slice().reverse().find(o => o !== orange && (!orange || o.loss > orange.loss)) || null;
-        return { best: bestLine, orange, red, profile, rating, style: resolveStyle(), obvious: obviousForced };
+        return { best: bestLine, orange, red };
     }
 
     // Os três lances como linhas de seta: [verde, laranja, vermelho] (vazio quando não há)
@@ -1869,98 +1173,18 @@
         return e ? e.split(' ').slice(0, 3).map(s => { const [m, n] = s.split(':'); return [m, +n]; }) : null;
     }
 
-    // Plano no mesmo formato do planCandidates, mas com os lances do livro; o lance a jogar é sorteado
-    // entre os três pela frequência (o verde sai mais, o laranja menos, o vermelho raramente).
-    function bookPlan(top, rating, rng = Math.random) {
+    // Plano no mesmo formato do planCandidates, mas com os lances do livro (verde, laranja, vermelho)
+    function bookPlan(top) {
         const line = (m) => currentLines.find(l => l && l.move === m) ||
             { depth: analysisDepth, score: { type: 'cp', value: 0 }, moves: [m], move: m };
         const slot = ([m]) => ({ move: m, loss: 0, line: line(m) });
-        const plan = { best: line(top[0][0]), orange: top[1] ? slot(top[1]) : null, red: top[2] ? slot(top[2]) : null,
-            profile: errorProfile(rating), rating, style: 'book' };
-        let r = rng() * top.reduce((s, o) => s + o[1], 0), move = top[0][0];
-        for (const [m, n] of top) { move = m; if ((r -= n) < 0) break; }
-        return { plan, move };
-    }
-
-    // Escolhe o lance a jogar entre os do plano: normalmente o verde; no rating baixo, às vezes
-    // o laranja (imprecisão) e, mais raramente, o vermelho (erro grave).
-    function chooseMoveWithErrors(bestMove, rating = currentRating(), rng = Math.random, plan) {
-        const profile = errorProfile(rating);
-        plan = plan || planCandidates(bestMove, rating, rng);
-        if (!plan) return bestMove;
-        const bs = plan.best && plan.best.score;
-        if (bs && bs.type === 'mate' && bs.value > 0 && bs.value <= 3) return plan.best.move;   // mate à vista: sempre joga
-        if (profile.inaccuracy <= 0) return plan.best.move;
-        if (plan.obvious) return plan.best.move;   // captura óbvia (rating < 2000): não troca por erro simulado
-
-        if (plan.red && rng() < profile.blunder) {
-            console.log(`[Jogada automática] Erro simulado (grave): ${plan.red.move}, perda de ${plan.red.loss} cp`);
-            return plan.red.move;
-        }
-
-        // Chance de imprecisão: menor na abertura e em lances óbvios, maior em posições difíceis
-        let chance = profile.inaccuracy;
-        const complexity = computeComplexity(bestMove);
-        chance *= complexity <= 0.25 ? 0.6 : complexity >= 0.75 ? 1.2 : 1;
-
-        if (plan.orange && rng() < chance) {
-            console.log(`[Jogada automática] Imprecisão simulada: ${plan.orange.move}, perda de ${plan.orange.loss} cp`);
-            return plan.orange.move;
-        }
-        return plan.best.move;
+        return { best: line(top[0][0]), orange: top[1] ? slot(top[1]) : null, red: top[2] ? slot(top[2]) : null };
     }
 
     // Mesma posição = mesmas peças e mesma vez (direitos de roque / en passant podem oscilar na leitura)
     function samePosition(a, b) {
         if (!a || !b) return false;
         return placementOnly(a) === placementOnly(b) && a.split(' ')[1] === b.split(' ')[1];
-    }
-
-    // Recalcula o tempo do lance já analisado (usado quando o ritmo ou a jogada automática
-    // são alterados no meio da partida). Se a posição já mudou, o ciclo normal reanalisa.
-    function rescheduleAutoMove() {
-        cancelPendingMove();
-        if (!autoMoveEnabled || isAnalyzing || !lastBestMove) return false;
-        if (!samePosition(positionToFEN(getBoardPosition()), currentAnalysisFEN)) return false;
-        scheduleAutoAction(lastBestMove);
-        return true;
-    }
-
-    // Vigia: a análise terminou, é a minha vez, nada agendado e a posição não muda => algo falhou
-    // (clique que não pegou, lance descartado...). Tenta jogar de novo; sem lance, analisa outra vez.
-    let stuckSince = 0, lastExecAt = 0, lastExecFen = '';
-    function autoMoveWatchdog(fen) {
-        const now = Date.now();
-        const quiet = !autoMoveEnabled || isAnalyzing || pendingMoveTimer || currentLines.length === 0 || !isMyTurn() || resignedThisGame;
-        if (quiet) { stuckSince = 0; return; }
-        if (!stuckSince) stuckSince = now;
-        const afterTry = samePosition(lastExecFen, fen) && now - lastExecAt < 12000;
-        if (now - stuckSince < (afterTry ? 1800 : 3500)) return;
-        stuckSince = now;
-        if (gameIsOver()) return;
-        console.log('[Jogada automática] Jogada parada; tentando de novo.');
-        if (!rescheduleAutoMove()) {
-            lastFEN = '';
-            currentAnalysisFEN = '';
-            analyzePosition();
-        }
-    }
-
-    function scheduleAutoMove(bestMove) {
-        cancelPendingMove();
-        if (!bestMove || bestMove === '(none)' || !isMyTurn()) return;
-
-        const fenAtSchedule = currentAnalysisFEN;
-        const elapsed = Date.now() - analysisStartedAt; // o tempo do motor já conta como "pensando"
-        const wait = Math.max(150, computeThinkTime(bestMove) - elapsed);
-        updateEngineStatus(tr('e.playingIn', { s: trSec(wait) }));
-
-        pendingMoveTimer = timers.setTimeout(() => {
-            pendingMoveTimer = null;
-            if (!autoMoveEnabled) return;
-            const currentFEN = positionToFEN(getBoardPosition());
-            if (samePosition(currentFEN, fenAtSchedule)) executeMove(bestMove);
-        }, wait);
     }
 
     // Posição que o motor aguenta: 1 rei de cada lado, sem peões nas fileiras 1/8, sem excesso de peças
@@ -1986,6 +1210,8 @@
         return '';
     }
 
+    function pieceCountOnBoard() { return Object.keys(getBoardPosition()).length; }
+
     // Tempo máximo da busca (ms): em bullet/blitz não adianta o motor pensar muito, e uma busca
     // limitada nunca deixa o motor mudo por muito tempo
     function engineMoveTimeMs() {
@@ -2006,18 +1232,18 @@
         pendingRestart = false;
         lastFEN = '';
         currentAnalysisFEN = '';
-        cancelPendingMove();
         updateEngineStatus(tr('e.restarting'));
         initStockfish();
-        timers.setTimeout(analyzePosition, 1500);
+        setTimeout(analyzePosition, 1500);
     }
 
     function analyzePosition() {
+        if (orphaned || !extEnabled) return;
         bookTop3('', currentRating());   // começa a carregar o livro da faixa já na 1ª análise
-        if (!isEngineReady) {
+        if (!isEngineReady || !stockfishWorker) {
             // Tenta iniciar o motor se ainda não estiver pronto
             initStockfish();
-            timers.setTimeout(analyzePosition, 1000);
+            setTimeout(analyzePosition, 1000);
             return;
         }
 
@@ -2037,15 +1263,12 @@
         if (isAnalyzing) {
             // Já está pensando: se a posição mudou, interrompe e recomeça quando o motor responder
             if (fen !== currentAnalysisFEN) {
-                cancelPendingMove();
                 pendingRestart = true;
                 stockfishWorker.postMessage('stop');
             }
             return;
         }
 
-        cancelPendingMove();
-        lastBestMove = null;
         lastPlan = null;
         lastFEN = fen;
         lastPlacement = placementOnly(fen);
@@ -2053,8 +1276,6 @@
         analysisTurn = fen.split(' ')[1];
         noteSeenPosition(fen);
         analysisStartedAt = Date.now();
-        lastMoveAtAnalysis = getLastMove(positions);
-        pieceCountAtAnalysis = Object.keys(positions).length;
         isAnalyzing = true;
         currentLines = [];
         oldDepth = 0; // zera o acompanhamento de profundidade
@@ -2071,7 +1292,7 @@
         }
         stockfishWorker.postMessage('setoption name Threads value 4'); // 4 threads para mais velocidade
         stockfishWorker.postMessage('setoption name Hash value 64');   // memória de hash maior
-        stockfishWorker.postMessage('setoption name MultiPV value ' + engineMultiPV());
+        stockfishWorker.postMessage('setoption name MultiPV value ' + CANDIDATES);
         stockfishWorker.postMessage('position fen ' + fen);
         stockfishWorker.postMessage('go depth ' + analysisDepth + ' movetime ' + engineMoveTimeMs());
     }
@@ -2155,9 +1376,7 @@
             else if (userLeads) { summary = tr('a.ahead'); cls = 'cpp-mini-good'; }
             else { summary = tr('a.behind'); cls = 'cpp-mini-bad'; }
         }
-        const sugMini = manualSuggestion();
-        if (sugMini) summary = sugMini.text;
-        else if (reviewMini()) summary = reviewMini();
+        if (reviewMini()) summary = reviewMini();
         miniScore.className = `cpp-mini-score ${cls}`;
         miniText.textContent = summary;
         bar.title = `${summary} (${miniScore.textContent})`;
@@ -2237,9 +1456,7 @@
 
         const bestLine = currentLines[0];
         if (bestLine) setEvaluation(bestLine.score);
-        const sug = manualSuggestion();
-        const evalMsg = sug ? { text: sug.text, icon: sug.kind === 'resign' ? '🏳️' : '🤝', class: 'suggest' }
-            : getEvaluationMessage(bestLine?.score);
+        const evalMsg = getEvaluationMessage(bestLine?.score);
 
         let html = `
             <div class="cpp-eval-message cpp-eval-${evalMsg.class}">
@@ -2258,27 +1475,23 @@
         container.innerHTML = html;
     }
 
-    // Peça na mão (do usuário ou do arrasto automático): enquanto durar, a extensão não mexe no
-    // DOM do tabuleiro, senão a peça "treme" ao ser arrastada. O que ficou pendente é feito ao soltar.
+    // Peça na mão: enquanto durar, a extensão não mexe no DOM do tabuleiro, senão a peça "treme"
+    // ao ser arrastada. O que ficou pendente é feito ao soltar.
     let holdingPiece = false;
-    let userHold = false, autoHold = false;
     let arrowsDirty = false;
-    function setHolding() {
+    function setHolding(on) {
         const was = holdingPiece;
-        holdingPiece = userHold || autoHold;
+        holdingPiece = on;
         if (was && !holdingPiece && arrowsDirty) {
             arrowsDirty = false;
             if (lastPlan) highlightAnalysisMoves(planArrowLines(lastPlan));
             else if (currentLines.length > 0) highlightAnalysisMoves(currentLines);
         }
     }
-    // só toques de verdade (isTrusted): os do arrasto automático são marcados à parte
     window.addEventListener('pointerdown', (e) => {
-        if (e.isTrusted && e.button === 0 && e.target && e.target.closest && e.target.closest('.board, wc-chess-board')) { userHold = true; setHolding(); setTimeout(() => { userHold = false; setHolding(); }, 10000); }
+        if (e.button === 0 && e.target && e.target.closest && e.target.closest('.board, wc-chess-board')) { setHolding(true); setTimeout(() => setHolding(false), 10000); }
     }, true);
-    ['pointerup', 'pointercancel', 'blur'].forEach(t => window.addEventListener(t, (e) => {
-        if (!e || e.isTrusted !== false) { userHold = false; setHolding(); }
-    }, true));
+    ['pointerup', 'pointercancel', 'blur'].forEach(t => window.addEventListener(t, () => setHolding(false), true));
 
     function highlightAnalysisMoves(lines) {
         if (holdingPiece) { arrowsDirty = true; return; }
@@ -2363,246 +1576,6 @@
         board.appendChild(arrowContainer);
     }
 
-    // ============= JOGADA AUTOMÁTICA =============
-    function executeMove(move) {
-        if (!move || move.length < 4) return;
-
-        console.log('[Jogada automática] Tentando jogar:', move);
-
-        // Confere de quem é a vez
-        const turn = detectTurn();
-        const amPlayingWhite = !isBoardFlipped();
-
-        // Só joga se for a nossa vez
-        if ((amPlayingWhite && turn !== 'w') || (!amPlayingWhite && turn !== 'b')) {
-            console.log('[Jogada automática] Não é a minha vez, ignorando.');
-            return;
-        }
-
-        lastExecAt = Date.now();
-        lastExecFen = positionToFEN(getBoardPosition());
-
-        const from = move.substring(0, 2);
-        const to = move.substring(2, 4);
-
-        const board = mainBoard();
-        if (!board) {
-            console.log('[Jogada automática] Tabuleiro não encontrado.');
-            return;
-        }
-
-        const rect = board.getBoundingClientRect();
-        const isFlipped = isBoardFlipped();
-
-        const getViewportCoords = (sq) => {
-            const c = squareCenter(sq, rect, isFlipped);
-            return { x: rect.left + c.x, y: rect.top + c.y };
-        };
-
-        const fromPos = getViewportCoords(from);
-        const toPos = getViewportCoords(to);
-
-        console.log('[Jogada automática] Arrastando de', from, 'para', to);
-
-        // Arrasta a peça: aperta na origem, leva até o destino e solta
-        dragFromTo(fromPos, toPos, () => {
-            // Promoção: o lance tem 5 caracteres, como "e7e8q"
-            if (move.length === 5) {
-                const promotionPiece = move[4].toLowerCase(); // q, r, b, n
-                handlePromotion(promotionPiece, amPlayingWhite);
-            }
-        });
-    }
-
-    // Simula o arrastar do mouse de forma mais realista, com eventos variados e timing irregular
-    // (com leve curva e tremor, como a mão) e solta sobre a casa de destino.
-    function dragFromTo(fromPos, toPos, onDone) {
-        const startEl = document.elementFromPoint(fromPos.x, fromPos.y);
-        if (!startEl) {
-            console.log('[Jogada automática] Nenhum elemento na casa de origem:', fromPos.x, fromPos.y);
-            return;
-        }
-
-        const mk = (x, y, buttons) => ({
-            bubbles: true, cancelable: true, composed: true, view: window,
-            clientX: x, clientY: y, screenX: x, screenY: y,
-            button: 0, buttons,
-            pointerId: 1, pointerType: 'mouse', isPrimary: true,
-            width: 1, height: 1, pressure: buttons ? 0.5 : 0
-        });
-        const fire = (el, x, y, buttons, pointerType, mouseType) => {
-            if (!el) return;
-            el.dispatchEvent(new PointerEvent(pointerType, mk(x, y, buttons)));
-            el.dispatchEvent(new MouseEvent(mouseType, mk(x, y, buttons)));
-        };
-
-        // Aperta o botão sobre a peça
-        fire(startEl, fromPos.x, fromPos.y, 0, 'pointerover', 'mouseover');
-        autoHold = true; setHolding();
-        timers.setTimeout(() => { autoHold = false; setHolding(); }, 4000);   // rede de segurança
-        fire(startEl, fromPos.x, fromPos.y, 1, 'pointerdown', 'mousedown');
-
-        const dist = Math.hypot(toPos.x - fromPos.x, toPos.y - fromPos.y);
-        const steps = Math.max(8, Math.min(24, Math.round(dist / 18)));
-        // Curva leve: desvia o meio do caminho perpendicularmente à reta
-        const bend = (Math.random() - 0.5) * Math.min(30, dist * 0.12);
-        const nx = dist ? -(toPos.y - fromPos.y) / dist : 0;
-        const ny = dist ? (toPos.x - fromPos.x) / dist : 0;
-
-        let i = 0;
-        const step = () => {
-            i++;
-            const t = i / steps;
-            const ease = t * t * (3 - 2 * t);   // começa e termina devagar
-            const arc = Math.sin(Math.PI * t) * bend;
-            const jitter = i < steps ? (Math.random() - 0.5) * 1.5 : 0;
-            const x = fromPos.x + (toPos.x - fromPos.x) * ease + nx * arc + jitter;
-            const y = fromPos.y + (toPos.y - fromPos.y) * ease + ny * arc + jitter;
-            const el = document.elementFromPoint(x, y) || startEl;
-
-            fire(el, x, y, 1, 'pointermove', 'mousemove');
-
-            if (i < steps) {
-                timers.setTimeout(step, 12 + Math.random() * 14);
-                return;
-            }
-            // Chegou: solta o botão sobre a casa de destino
-            timers.setTimeout(() => {
-                const dropEl = document.elementFromPoint(toPos.x, toPos.y) || el;
-                fire(dropEl, toPos.x, toPos.y, 0, 'pointerup', 'mouseup');
-                autoHold = false; setHolding();
-                if (typeof onDone === 'function') onDone();
-            }, 40 + Math.random() * 60);
-        };
-        // Pequena pausa entre apertar e começar a arrastar
-        timers.setTimeout(step, 60 + Math.random() * 90);
-    }
-
-    function handlePromotion(piece, isWhite) {
-        const pieceMap = {
-            'q': 'queen',
-            'r': 'rook',
-            'b': 'bishop',
-            'n': 'knight'
-        };
-        const pieceName = pieceMap[piece] || 'queen';
-        const pieceClass = isWhite ? `w${piece}` : `b${piece}`;
-
-        console.log('[Jogada automática] Promovendo para:', pieceName);
-
-        // Tenta várias vezes, esperando a janela de promoção aparecer
-        const tryPromotion = (attempt) => {
-            if (attempt > 5) {
-                console.log('[Jogada automática] Promoção falhou após 5 tentativas');
-                return;
-            }
-
-            // Seletores de janela de promoção usados pelo Chess.com
-            const promotionSelectors = [
-                '.promotion-window',
-                '.promotion-area',
-                '[class*="promotion"]',
-                '.board-modal-container'
-            ];
-
-            let promotionWindow = null;
-            for (const selector of promotionSelectors) {
-                promotionWindow = document.querySelector(selector);
-                if (promotionWindow) break;
-            }
-
-            if (!promotionWindow) {
-                console.log(`[Jogada automática] Janela de promoção não encontrada, tentativa ${attempt}`);
-                timers.setTimeout(() => tryPromotion(attempt + 1), 150);
-                return;
-            }
-
-            // Procura a peça a ser clicada
-            const pieceSelectors = [
-                `.${pieceClass}`,
-                `[class*="${pieceClass}"]`,
-                `[data-piece="${pieceClass}"]`,
-                `.promotion-piece.${pieceName}`,
-                `[class*="${pieceName}"]`
-            ];
-
-            let pieceElement = null;
-            for (const selector of pieceSelectors) {
-                pieceElement = promotionWindow.querySelector(selector);
-                if (pieceElement) break;
-            }
-
-            // Alternativa: clica na primeira peça (normalmente a dama)
-            if (!pieceElement) {
-                const allPieces = promotionWindow.querySelectorAll('.piece, [class*="piece"]');
-                if (allPieces.length > 0) {
-                    pieceElement = allPieces[0]; // a primeira opção costuma ser a dama
-                    console.log('[Jogada automática] Usando a primeira peça de promoção');
-                }
-            }
-
-            if (pieceElement) {
-                pieceElement.click();
-
-                // Também dispara os eventos de clique nas coordenadas da peça
-                const rect = pieceElement.getBoundingClientRect();
-                const x = rect.left + rect.width / 2;
-                const y = rect.top + rect.height / 2;
-                clickAt(x, y);
-            } else {
-                console.log(`[Jogada automática] Peça de promoção não encontrada, tentativa ${attempt}`);
-                timers.setTimeout(() => tryPromotion(attempt + 1), 150);
-            }
-        };
-
-        // Começa a tentar após uma pequena pausa, para a janela de promoção aparecer
-        timers.setTimeout(() => tryPromotion(1), 200);
-    }
-
-    function clickAt(x, y) {
-        const element = document.elementFromPoint(x, y);
-        if (!element) {
-            console.log('[Jogada automática] Nenhum elemento nas coordenadas:', x, y);
-            return;
-        }
-
-        const pointerOpts = {
-            bubbles: true,
-            cancelable: true,
-            view: window,
-            clientX: x,
-            clientY: y,
-            pointerId: 1,
-            width: 1,
-            height: 1,
-            pressure: 0.5,
-            isPrimary: true
-        };
-
-        const mouseOpts = {
-            bubbles: true,
-            cancelable: true,
-            view: window,
-            clientX: x,
-            clientY: y,
-            buttons: 1
-        };
-
-        element.dispatchEvent(new PointerEvent('pointerover', pointerOpts));
-        element.dispatchEvent(new PointerEvent('pointerenter', pointerOpts));
-        element.dispatchEvent(new MouseEvent('mouseover', mouseOpts));
-
-        element.dispatchEvent(new PointerEvent('pointerdown', pointerOpts));
-        element.dispatchEvent(new MouseEvent('mousedown', mouseOpts));
-
-        // Uma pequena pausa entre apertar e soltar costuma ajudar
-        timers.setTimeout(() => {
-            element.dispatchEvent(new PointerEvent('pointerup', pointerOpts));
-            element.dispatchEvent(new MouseEvent('mouseup', mouseOpts));
-            element.dispatchEvent(new MouseEvent('click', mouseOpts));
-        }, 50);
-    }
-
     // Trocou o idioma (popup ou painel): refaz o painel já traduzido
     if (window.I18N) {
         window.I18N.onChange(() => {
@@ -2650,7 +1623,6 @@
             <div class="cpp-mini">
                 <span class="cpp-mini-score" id="cpp-mini-score">–</span>
                 <span class="cpp-mini-text" id="cpp-mini-text">${tr('u.waiting')}</span>
-                <button class="cpp-mini-btn" id="cpp-mini-auto" title="${tr('u.miniAutoTitle')}">${tr('u.manual')}</button>
             </div>
             <div class="cpp-content">
                 <!-- Análise do motor -->
@@ -2673,21 +1645,9 @@
                         </div>
                         <div class="cpp-setting-hint" id="cpp-style-hint"></div>
                         <div class="cpp-setting-row">
-                            <label for="cpp-pace-select">${tr('u.pace')}</label>
-                            <select id="cpp-pace-select" class="cpp-select"></select>
-                        </div>
-                        <div class="cpp-setting-hint" id="cpp-pace-hint"></div>
-                        <div class="cpp-setting-row">
                             <label for="cpp-lang-select">${tr('u.language')}</label>
                             <select id="cpp-lang-select" class="cpp-select"></select>
                         </div>
-                    </div>
-                    <div class="cpp-auto-analyze">
-                        <div class="cpp-check-row">
-                            <label><input type="checkbox" id="auto-move-cb"> ${tr('u.autoMove')}</label>
-                            <label><input type="checkbox" id="cpp-human-cb"> ${tr('u.human')}</label>
-                        </div>
-                        <div class="cpp-setting-hint" id="cpp-human-hint">${tr('u.humanHint')}</div>
                     </div>
                 </div>
 
@@ -2758,7 +1718,7 @@
         if (!autoAnalyzeEnabled) {
             autoAnalyzeEnabled = true;
             analyzePosition();
-            autoAnalyzeInterval = timers.setInterval(boardWatchTick, 500);
+            autoAnalyzeInterval = setInterval(boardWatchTick, 500);
         }
 
         // Opções de profundidade com o rating aproximado ao lado
@@ -2797,18 +1757,9 @@
             saveSettings();
             syncSettingsUI();
             // Vale já para a posição atual
-            cancelPendingMove();
             currentAnalysisFEN = '';
             lastFEN = '';
             analyzePosition();
-        });
-        // Opções de ritmo
-        const paceSelect = panel.querySelector('#cpp-pace-select');
-        PACE_OPTIONS.forEach(p => {
-            const opt = document.createElement('option');
-            opt.value = p.value;
-            opt.textContent = p.label;
-            paceSelect.appendChild(opt);
         });
         syncSettingsUI();
 
@@ -2818,51 +1769,21 @@
             saveSettings();
             syncSettingsUI();
             // Reanalisa a posição atual com a nova profundidade
-            cancelPendingMove();
             currentAnalysisFEN = '';
             lastFEN = '';
             analyzePosition();
         });
 
-        panel.querySelector('#cpp-pace-select').addEventListener('change', (e) => {
-            settings.pace = sanitizeSettings({ ...settings, pace: e.target.value }).pace;
-            saveSettings();
-            syncSettingsUI();
-            // Vale já para o lance que está esperando para ser jogado
-            rescheduleAutoMove();
-        });
 
-        panel.querySelector('#cpp-human-cb').addEventListener('change', (e) => {
-            settings.humanMode = e.target.checked;
-            saveSettings();
-            rescheduleAutoMove();   // vale já para o lance que está esperando
-        });
-
-        panel.querySelector('#auto-move-cb').addEventListener('change', (e) => setAutoMove(e.target.checked));
-        panel.querySelector('#cpp-mini-auto').addEventListener('click', () => setAutoMove(!settings.autoMove));
         // Inicialização
         renderEvalBar();
         initStockfish();
         updatePanel();
-        if (panelUpdateInterval) timers.clear(panelUpdateInterval);
-        panelUpdateInterval = timers.setInterval(updatePanel, 2000);
-        if (!rateTimer) rateTimer = timers.setInterval(rateTick, 2000);
+        if (panelUpdateInterval) clearInterval(panelUpdateInterval);
+        panelUpdateInterval = setInterval(updatePanel, 2000);
+        if (!rateTimer) rateTimer = setInterval(rateTick, 2000);
 
         return panel;
-    }
-
-    // Liga/desliga a jogada automática (checkbox do painel e botão do painel recolhido)
-    function setAutoMove(on) {
-        settings.autoMove = !!on;
-        applySettings();
-        saveSettings();
-        if (!autoMoveEnabled) {
-            cancelPendingMove();
-        } else if (!isAnalyzing) {
-            // Se a posição atual já foi analisada, só agenda o lance; senão analisa
-            if (!rescheduleAutoMove()) analyzePosition();
-        }
-        syncSettingsUI();
     }
 
     // Reflete as configurações atuais nos controles do painel (se ele existir).
@@ -2870,44 +1791,26 @@
         const panel = document.getElementById('chess-position-panel');
         if (!panel) return;
         const depthSelect = panel.querySelector('#cpp-depth-select');
-        const paceSelect = panel.querySelector('#cpp-pace-select');
-        const autoCb = panel.querySelector('#auto-move-cb');
         const hint = panel.querySelector('#cpp-depth-hint');
 
         if (depthSelect) depthSelect.value = String(settings.depth);
-        if (paceSelect) paceSelect.value = settings.pace;
-        if (autoCb) autoCb.checked = settings.autoMove;
-        const miniAuto = panel.querySelector('#cpp-mini-auto');
-        if (miniAuto) {
-            miniAuto.textContent = settings.autoMove ? tr('u.automatic') : tr('u.manual');
-            miniAuto.classList.toggle('on', settings.autoMove);
-        }
         if (hint) {
             const r = DEPTH_RATINGS[settings.depth === 0 ? analysisDepth : settings.depth] || DEPTH_RATINGS[MAX_DEPTH];
-            const prof = errorProfile(r);
-            const erro = prof.inaccuracy <= 0 ? tr('dep.noErr')
-                : prof.inaccuracy < 0.1 ? tr('dep.rarely')
-                : tr('dep.likeLevel');
-            hint.textContent = settings.depth === 0 ? `${autoDepthSummary()} ${erro}` : tr('dep.hint', { r, l: ratingLabel(r), e: erro });
+            hint.textContent = settings.depth === 0 ? autoDepthSummary() : tr('dep.hint', { r, l: ratingLabel(r) });
         }
         const styleSel = panel.querySelector('#cpp-style-select');
         if (styleSel) styleSel.value = settings.style;
         const styleHint = panel.querySelector('#cpp-style-hint');
         if (styleHint) styleHint.textContent = STYLE_HINTS[settings.style];
-        const humanCb = panel.querySelector('#cpp-human-cb');
-        if (humanCb) humanCb.checked = settings.humanMode;
-        const paceHint = panel.querySelector('#cpp-pace-hint');
-        if (paceHint) paceHint.textContent = PACE_HINTS[settings.pace] + tr('pace.suffix');
     }
 
     // Remove o painel e tudo que ele deixou rodando (intervalos, listeners, setas, estado).
     function destroyPanel() {
-        if (autoAnalyzeInterval) { timers.clear(autoAnalyzeInterval); autoAnalyzeInterval = null; }
-        if (panelUpdateInterval) { timers.clear(panelUpdateInterval); panelUpdateInterval = null; }
+        if (autoAnalyzeInterval) { clearInterval(autoAnalyzeInterval); autoAnalyzeInterval = null; }
+        if (panelUpdateInterval) { clearInterval(panelUpdateInterval); panelUpdateInterval = null; }
         if (dragCleanup) { dragCleanup(); dragCleanup = null; }
         autoAnalyzeEnabled = false; // permite religar a análise automática ao reabrir
         pendingRestart = false;
-        cancelPendingMove();
 
         const panel = document.getElementById('chess-position-panel');
         if (panel) panel.remove();
@@ -3138,21 +2041,15 @@
     });
 
     // ============= INTERRUPTOR GERAL =============
-    // Desligada: tira o painel, para o motor e a jogada automática; nada mais é clicado
-    // nem navegado até ligar de novo.
+    // Desligada: tira o painel e para o motor até ligar de novo.
     function disableExtension() {
         extEnabled = false;
-        if (settings.autoMove) {
-            settings.autoMove = false;
-            saveSettings();
-        }
-        applySettings();
         destroyPanel();
         try { if (stockfishWorker) stockfishWorker.terminate(); } catch (e) { /* ignora */ }
         stockfishWorker = null;
         isAnalyzing = false;
+        isEngineReady = false;
         engineLoading = false;
-        resetDrawState();
     }
 
     function enableExtension() {
@@ -3283,8 +2180,8 @@
         };
         w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); };
         const waitFor = (re, ms) => new Promise((resolve) => {
-            const t = timers.setTimeout(() => { waiter = null; resolve(null); }, ms);
-            waiter = { test: (m) => re.test(m), done: (m) => { timers.clear(t); resolve(m); } };
+            const t = setTimeout(() => { waiter = null; resolve(null); }, ms);
+            waiter = { test: (m) => re.test(m), done: (m) => { clearTimeout(t); resolve(m); } };
         });
         w.postMessage('uci');
         if (!(await waitFor(/uciok/, 15000))) { w.terminate(); throw new Error('motor da revisão não respondeu'); }
@@ -3365,7 +2262,7 @@
                 }
                 if (!game) {
                     reviewStatus(tr('v.waitSite'));
-                    await new Promise(r => timers.setTimeout(r, 4000));
+                    await new Promise(r => setTimeout(r, 4000));
                     if (!extensionAlive() || getCurrentGameId() !== id) return;
                 }
             }
@@ -3409,17 +2306,22 @@
         if (reviewRunning || ++reviewTick % 4 !== 0) return;
         const id = getCurrentGameId();
         if (!/^\d+$/.test(id) || reviewTriedFor === id) return;
-        if (!findControl(/revis[ãa]o da partida|game review/, document, false, null, true)) return;
+        if (!visibleControls().some(t => /revis[ãa]o da partida|game review/.test(t))) return;
         reviewTriedFor = id;
         runReview();
     }
 
     // Fim da partida: aparece o botão de revisão do site ou a janela de resultado
-    function gameIsOver() {
+    // Texto (minúsculo) dos botões e links visíveis da página, fora do nosso painel
+    function visibleControls() {
         const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        const ctl = Array.from(document.querySelectorAll('button, [role="button"], a'))
+        return Array.from(document.querySelectorAll('button, [role="button"], a'))
             .filter(el => !el.closest('#chess-position-panel') && vis(el))
             .map(el => (el.textContent || '').trim().toLowerCase().replace(/\s+/g, ' '));
+    }
+
+    function gameIsOver() {
+        const ctl = visibleControls();
         const rematch = ctl.some(t => /^(revanche|rematch)$/.test(t));
         const newGame = ctl.some(t => /^(novo|nova|new)\b.*\d+\s*(min|\||\+)/.test(t));
         const review = ctl.some(t => /revis[ãa]o da partida|game review/.test(t));
@@ -3478,7 +2380,7 @@
             document.querySelector('.board');
 
         if (isGamePage && !document.getElementById('chess-position-panel')) {
-            timers.setTimeout(() => {
+            setTimeout(() => {
                 if (document.querySelector('.piece')) createPanel();
             }, 1500);
         }
@@ -3545,9 +2447,7 @@
             lastPlacement = '';
         }
 
-        checkDrawOffer();
         maybeAutoReview();
-        autoMoveWatchdog(fen);
         const dockedPanel = document.querySelector('#chess-position-panel.cpp-docked');
         if (holdingPiece) { /* peça na mão: não mexe na tela */ }
         else if (dockedPanel) layoutDock(dockedPanel);
@@ -3601,18 +2501,16 @@
         lastFEN = '';
         lastPlacement = '';
         currentAnalysisFEN = '';
-        lastBestMove = null;
         lastWhiteEval = null;
-        resetResignState();
-        resetDrawState();
+        seenPositions.clear();
+        lastSeenKey = '';
         if (settings.depth === 0) {
             // a partida anterior pode demorar a aparecer no histórico: busca de novo logo e mais uma vez depois
-            timers.setTimeout(() => refreshHistory(true), 1500);
-            timers.setTimeout(() => refreshHistory(true), 25000);
+            setTimeout(() => refreshHistory(true), 1500);
+            setTimeout(() => refreshHistory(true), 25000);
         }
         renderEvalBar();
         oldDepth = 0;
-        cancelPendingMove();
         // Se o motor ainda está pensando, manda parar e recomeça quando ele responder
         if (isAnalyzing && stockfishWorker) {
             pendingRestart = true;
@@ -3645,7 +2543,7 @@
     // agrupa tudo e processa no máximo uma vez a cada 300 ms.
     new MutationObserver(() => {
         if (domChangeTimer) return;
-        domChangeTimer = timers.setTimeout(() => {
+        domChangeTimer = setTimeout(() => {
             domChangeTimer = null;
             onDomChange();
         }, 300);
@@ -3678,14 +2576,14 @@
             resetAnalysisState();
 
             // Reanalisa a nova posição
-            timers.setTimeout(() => {
+            setTimeout(() => {
                 if (isEngineReady) analyzePosition();
             }, 500);
         }
 
         if (location.href !== lastUrl) {
             lastUrl = location.href;
-            timers.setTimeout(checkAndShowPanel, 1500);
+            setTimeout(checkAndShowPanel, 1500);
         }
     }
 

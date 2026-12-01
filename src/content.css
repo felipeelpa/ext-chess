@@ -226,45 +226,6 @@
     text-align: center;
 }
 
-.cpp-auto-analyze {
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px solid #333333;
-}
-
-.cpp-auto-analyze label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 11px;
-    color: #888888;
-    cursor: pointer;
-}
-
-.cpp-auto-analyze input[type="checkbox"] {
-    width: 14px;
-    height: 14px;
-    accent-color: #22c55e;
-    cursor: pointer;
-}
-
-.cpp-check-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 12px;
-}
-
-.cpp-check-row label {
-    gap: 5px;
-    font-size: 10.5px;
-    white-space: nowrap;
-}
-
-#cpp-human-hint {
-    height: 52px;
-    margin: 8px 0 0 0;
-}
-
 /* ============= CONFIGURAÇÕES ============= */
 .cpp-settings {
     margin-top: 10px;
@@ -315,10 +276,6 @@
 
 /* Dicas com altura fixa (2 e 3 linhas), para o layout não mexer ao trocar a opção */
 #cpp-depth-hint, #cpp-style-hint {
-    height: 39px;
-}
-
-#cpp-pace-hint {
     height: 39px;
 }
 
@@ -598,16 +555,6 @@
     max-height: none;
 }
 
-/* Sugestão (modo manual): desistir ou oferecer empate */
-.cpp-eval-suggest {
-    background: #2d2a18;
-}
-
-.cpp-eval-suggest .cpp-eval-text {
-    color: #f0c050;
-    font-weight: 600;
-}
-
 /* ============= PRECISÃO DA PARTIDA ============= */
 .cpp-review-section {
     margin-top: 10px;
@@ -648,29 +595,6 @@
     font-size: 10px;
     color: #999999;
     line-height: 14px;
-}
-
-/* Controles que ficam visíveis com o painel recolhido */
-.cpp-mini-btn {
-    width: 100%;
-    background: #2a2a2a;
-    color: #e5e5e5;
-    border: 1px solid #444444;
-    border-radius: 4px;
-    padding: 4px 6px;
-    font-size: 11px;
-    cursor: pointer;
-    margin-top: 4px;
-}
-
-.cpp-mini-btn:hover {
-    border-color: #22c55e;
-}
-
-.cpp-mini-btn.on {
-    background: #1f3d29;
-    border-color: #22c55e;
-    color: #8be28b;
 }
 
 /* Tachinha: verde quando fixo, apagada quando solto */
