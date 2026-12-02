@@ -2329,7 +2329,9 @@
     }
 
     // ============= PEDIDO DE AVALIAÇÃO NA LOJA =============
-    // Ao fim da 3ª partida um cartão pede avaliação. "Mais tarde" volta depois de 10 partidas; "Avaliar" ou a caixa "não exibir novamente" encerram os pedidos. Estado em cppRate.
+    // Ao fim da 3ª partida um cartão pede avaliação e, se a pessoa não avaliar, ele volta ao fim de CADA 10 partidas
+    // seguintes (13ª, 23ª, 33ª...), mesmo que ela feche o cartão sem clicar em nada. Só para quando ela clica em "Avaliar"
+    // (a loja não informa quem avaliou; o clique é o único sinal) ou marca "não exibir novamente". Estado em cppRate.
     const STORE_REVIEW_URL = 'https://chromewebstore.google.com/detail/lpjkldkdhjbpilhgdbjhckkmacpneacd/reviews';
     const RATE_FIRST_GAME = 3;
     const RATE_EVERY_GAMES = 10;
@@ -2350,7 +2352,7 @@
         const finish = (rated) => {
             const never = rated || d.querySelector('input').checked;
             d.remove();
-            rateLoad((s) => { if (never) s.never = true; else s.nextAt = (s.games || 0) + RATE_EVERY_GAMES; rateSave(s); });
+            if (never) rateLoad((s) => { s.never = true; rateSave(s); });
         };
         d.querySelector('.cpp-rate-go').addEventListener('click', () => { window.open(STORE_REVIEW_URL, '_blank', 'noopener'); finish(true); });
         d.querySelector('.cpp-rate-later').addEventListener('click', () => finish(false));
@@ -2366,8 +2368,8 @@
         rateLoad((s) => {
             if (s.never) return;
             s.games = (s.games || 0) + 1;
+            if (s.games >= (s.nextAt || RATE_FIRST_GAME)) { s.nextAt = s.games + RATE_EVERY_GAMES; showRateCard(); }   // próximo pedido já agendado
             rateSave(s);
-            if (s.games >= (s.nextAt || RATE_FIRST_GAME)) showRateCard();
         });
     }
     document.addEventListener('cpp-rate-test', showRateCard);   // teste manual: document.dispatchEvent(new Event('cpp-rate-test'))
