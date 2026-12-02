@@ -34,7 +34,7 @@ HTML, CSS e JS puros.
 ```
 Ext Chess/
 ├── src/                      # A EXTENSÃO
-│   ├── manifest.json          # MV3, versão 12.2.0
+│   ├── manifest.json          # MV3, versão 12.3.0
 │   ├── content.js             # o cérebro: lê o tabuleiro, fala com o motor,
 │   │                          # desenha as setas e a barra de avaliação
 │   ├── chess-lite.js          # regras do xadrez (lances legais, xeque, FEN)
