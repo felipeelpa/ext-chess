@@ -1684,6 +1684,7 @@
             </div>
             </div>
             </div>
+            <a class="cpp-coffee" id="cpp-coffee" href="${chrome.runtime.getURL('donate.html')}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 9h11v5.5A4.5 4.5 0 0 1 11.5 19h-2A4.5 4.5 0 0 1 5 14.5V9z" fill="#1a1a1a"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16" fill="none" stroke="#1a1a1a" stroke-width="1.8"/><path d="M8 3.5c0 1.2 1 1.2 1 2.4M11 3c0 1.2 1 1.2 1 2.4M14 3.5c0 1.2 1 1.2 1 2.4" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/><rect x="4" y="20" width="14" height="1.8" rx=".9" fill="#1a1a1a"/></svg><span>${tr('p.coffee')}</span></a>
         `;
         document.body.appendChild(panel);
 

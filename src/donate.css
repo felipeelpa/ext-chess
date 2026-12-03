@@ -69,3 +69,6 @@ select {
 .cup { align-self: center; }
 body:not(.ready) .card { visibility: hidden; }
 .lang-row .cpp-lp { width: 200px; }
+
+#d-pix { border-top: 1px solid #333; padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.pix-qr { align-self: center; width: 200px; height: auto; border-radius: 8px; background: #fff; }

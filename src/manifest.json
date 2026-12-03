@@ -2,7 +2,7 @@
    "manifest_version": 3,
    "name": "__MSG_extName__",
    "default_locale": "en",
-   "version": "12.3.0",
+   "version": "12.4.0",
    "description": "__MSG_extDesc__",
    "action": {
       "default_icon": {
@@ -26,6 +26,6 @@
    "permissions": [ "storage" ],
    "web_accessible_resources": [ {
       "matches": [ "*://*.chess.com/*" ],
-      "resources": [ "stockfish.js", "icons/crown.png", "livro/*" ]
+      "resources": [ "stockfish.js", "icons/crown.png", "livro/*", "donate.html", "donate.css", "donate.js", "donate-config.js", "i18n.js", "pix-qr.png" ]
    } ]
 }

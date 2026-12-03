@@ -612,3 +612,29 @@
 #cpp-rate button { flex: 1; padding: 11px 12px; border: 0; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; }
 #cpp-rate .cpp-rate-go { background: #4cd07d; color: #10230f; }
 #cpp-rate .cpp-rate-later { background: #3a3936; color: #ddd; }
+
+/* ============= BOTÃO "PAGUE-ME UM CAFÉ" (rodapé do painel; mesmo estilo do popup) ============= */
+/* Ocupa a largura toda do painel (sem margem) e o texto encolhe/corta antes de estourar */
+#chess-position-panel .cpp-coffee {
+    box-sizing: border-box;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 0;
+    padding: 9px 8px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: #1a1a1a !important;
+    text-decoration: none !important;
+    white-space: nowrap;
+    background: linear-gradient(180deg, #ffcf5a 0%, #f5a623 100%);
+    transition: filter 0.12s ease;
+}
+#chess-position-panel .cpp-coffee:hover {
+    filter: brightness(1.07);
+}
+#chess-position-panel .cpp-coffee svg { flex: none; width: 16px; height: 16px; }
+#chess-position-panel .cpp-coffee span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

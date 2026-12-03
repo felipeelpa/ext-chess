@@ -492,6 +492,10 @@ win.eval(code);
   const pnY = doc.getElementById('chess-position-panel');
   if (pnY && !pnY.classList.contains('cpp-minimized')) pnY.querySelector('.cpp-minimize').click();
 
+  // C) Botão "Pague-me um café" no rodapé do painel (recolhido e expandido)
+  { const cf = doc.querySelector('#chess-position-panel > .cpp-coffee');
+    check('C: botão do café no rodapé do painel, abrindo donate.html em nova aba', !!cf && /donate.html$/.test(cf.getAttribute('href')) && cf.target === '_blank' && /café/i.test(cf.textContent), cf && cf.outerHTML.slice(0, 120)); }
+
   // R) Pedido de avaliação: 3ª partida mostra; "Mais tarde" volta após mais 10; "não exibir" encerra
   rateStore = undefined; { const c = doc.getElementById('cpp-rate'); if (c) c.remove(); }
   await sleep(2500);

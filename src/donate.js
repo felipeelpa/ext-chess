@@ -26,20 +26,23 @@ document.addEventListener('DOMContentLoaded', () => {
     I.ready(() => { langSel.value = I.getLang(); translate(); document.body.classList.add('ready'); });
     setTimeout(() => document.body.classList.add('ready'), 600);   // se a leitura demorar, mostra mesmo assim
 
-    if (addr) {
-        has.hidden = false;
-        addrEl.textContent = addr;
-        copyBtn.addEventListener('click', async () => {
-            try { await navigator.clipboard.writeText(addr); } catch (e) {
-                const r = document.createRange(); r.selectNodeContents(addrEl);
+    // Mostra um código (endereço BTC ou Pix copia e cola) com o botão de copiar
+    function offer(box, codeEl, btn, text) {
+        box.hidden = false;
+        codeEl.textContent = text;
+        btn.addEventListener('click', async () => {
+            try { await navigator.clipboard.writeText(text); } catch (e) {
+                const r = document.createRange(); r.selectNodeContents(codeEl);
                 const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
                 try { document.execCommand('copy'); } catch (e2) { /* o usuário copia à mão */ }
             }
-            copyBtn.textContent = I.t('d.copied');
-            setTimeout(() => { copyBtn.textContent = I.t('d.copy'); }, 1600);
+            btn.textContent = I.t('d.copied');
+            setTimeout(() => { btn.textContent = I.t('d.copy'); }, 1600);
         });
-    } else {
-        soon.hidden = false;
     }
+    const pix = String(window.CPP_PIX_CODE || '').trim();
+    if (addr) offer(has, addrEl, copyBtn, addr);
+    if (pix) offer(document.getElementById('d-pix'), document.getElementById('d-pix-code'), document.getElementById('d-pix-copy'), pix);
+    if (!addr && !pix) soon.hidden = false;
     translate();
 });
