@@ -264,13 +264,13 @@ win.eval(code);
   pnl.style.top = '80px';
   boardEl.getBoundingClientRect = () => ({ left: 420, top: 95, width: 700, height: 700, right: 1120, bottom: 795 });
   minBtn.click();
-  check('R: recolhido vai para a lateral esquerda (sem cobrir o tabuleiro)', pnl.classList.contains('cpp-docked') && pnl.style.left === '8px' && parseInt(pnl.style.top) >= 360, pnl.style.left + ' / ' + pnl.style.top);
+  check('R: recolhido vai para a lateral esquerda (sem cobrir o tabuleiro)', pnl.classList.contains('cpp-docked') && pnl.style.left === '8px' && parseInt(pnl.style.top) === 290, pnl.style.left + ' / ' + pnl.style.top);
   check('R: largura cabe dentro da barra lateral (até 218 px, com margem)', parseInt(pnl.style.left) + parseInt(pnl.style.width) <= 218, pnl.style.left + ' + ' + pnl.style.width);
   const hdr = pnl.querySelector('.cpp-header');
   hdr.dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true, clientX: 50, clientY: 400 }));
   doc.dispatchEvent(new win.MouseEvent('mousemove', { bubbles: true, clientX: 500, clientY: 100 }));
   doc.dispatchEvent(new win.MouseEvent('mouseup', { bubbles: true }));
-  check('R: recolhido é fixo (não arrasta)', pnl.style.left === '8px' && parseInt(pnl.style.top) >= 360, pnl.style.left + ' / ' + pnl.style.top);
+  check('R: recolhido é fixo (não arrasta)', pnl.style.left === '8px' && parseInt(pnl.style.top) === 290, pnl.style.left + ' / ' + pnl.style.top);
   await sleep(1200);
   check('R: continua dentro da lateral depois de um tempo', pnl.classList.contains('cpp-docked') && parseInt(pnl.style.left) + parseInt(pnl.style.width) <= 218);
   minBtn.click();
@@ -325,7 +325,7 @@ win.eval(code);
   minBtn.click();
   await sleep(300);
   check('PIN: fixo e recolhido volta ao encaixe da lateral', pnl.classList.contains('cpp-docked'), pnl.className);
-  // PIN2) Recolhido entra no vão da barra lateral, logo abaixo do menu e acima de "Pesquisar" (não tapa nada)
+  // PIN2) Recolhido fica numa altura FIXA da lateral, mesmo que o menu do site mude de altura de uma página para outra
   doc.body.insertAdjacentHTML('afterbegin', '<aside id="sbx"><a id="m1">Jogar</a><a id="m2">Avaliação</a><a id="m3">Pesquisar</a><a id="m4">Treinar</a><a id="m5">Pular</a></aside>');
   const rc = (l, t2, w, h) => () => ({ left: l, top: t2, width: w, height: h, right: l + w, bottom: t2 + h });
   doc.getElementById('sbx').getBoundingClientRect = rc(0, 0, 200, 700);
@@ -337,7 +337,14 @@ win.eval(code);
   doc.getElementById('m4').checkVisibility = () => false;
   doc.getElementById('m5').getBoundingClientRect = rc(-999, 1, 32, 500);
   await sleep(1200);
-  check('PIN2: no vão da barra lateral, logo abaixo do último item do menu (190 + 8)', pnl.classList.contains('cpp-docked') && pnl.style.top === '198px', pnl.className + ' / ' + pnl.style.top);
+  check('PIN2: sem o item "Mais" na lateral: altura fixa (290 px)', pnl.classList.contains('cpp-docked') && pnl.style.top === '290px', pnl.className + ' / ' + pnl.style.top);
+  doc.getElementById('sbx').insertAdjacentHTML('beforeend', '<a id="mm">Mais</a>');
+  doc.getElementById('mm').getBoundingClientRect = rc(10, 210, 180, 40);
+  await sleep(1200);
+  check('PIN2: com o "Mais" na lateral: logo abaixo dele (250 + 10)', pnl.style.top === '260px', pnl.style.top);
+  doc.getElementById('m2').getBoundingClientRect = rc(10, 150, 180, 120);   // promoção/menu abaixo do Mais muda de tamanho
+  await sleep(1200);
+  check('PIN2: o que vem depois do "Mais" não muda a posição', pnl.style.top === '260px', pnl.style.top);
   doc.getElementById('sbx').remove();
   boardEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 });
 
@@ -495,6 +502,17 @@ win.eval(code);
   // C) Botão "Pague-me um café" no rodapé do painel (recolhido e expandido)
   { const cf = doc.querySelector('#chess-position-panel > .cpp-coffee');
     check('C: botão do café no rodapé do painel, abrindo donate.html em nova aba', !!cf && /donate.html$/.test(cf.getAttribute('href')) && cf.target === '_blank' && /café/i.test(cf.textContent), cf && cf.outerHTML.slice(0, 120)); }
+
+  // H) Interruptor das setas: desliga só as setas; barra de avaliação e marcações continuam; religar traz as setas de volta
+  { const sw = doc.getElementById('cpp-hints-switch');
+    const fillH = () => doc.getElementById('cpp-evalbar-fill').style.height;
+    check('H: interruptor visível, ligado por padrão, texto "Ligado", sem "Dicas"', !!sw && sw.getAttribute('aria-checked') === 'true' && /Ligado/.test(doc.querySelector('.cpp-hints-row').textContent) && !/Dicas/.test(doc.querySelector('.cpp-hints-row').textContent));
+    const arrowsBefore = doc.querySelectorAll('.cpp-best-move-arrow').length, barBefore = fillH();
+    sw.click(); await sleep(1500);
+    check('H: desligado: sem setas e salvo', doc.querySelectorAll('.cpp-best-move-arrow').length === 0 && sw.getAttribute('aria-checked') === 'false' && saved && saved.hints === false, JSON.stringify(saved));
+    check('H: desligado: a barra de avaliação continua', fillH() === barBefore && fillH() !== '0%' && !/desligad/i.test(doc.getElementById('cpp-mini-text').textContent), fillH() + ' / ' + doc.getElementById('cpp-mini-text').textContent);
+    sw.click(); await sleep(1500);
+    check('H: ligado de novo: as setas voltam na hora', sw.getAttribute('aria-checked') === 'true' && doc.querySelectorAll('.cpp-best-move-arrow').length > 0 && saved.hints === true, 'antes ' + arrowsBefore + ' / agora ' + doc.querySelectorAll('.cpp-best-move-arrow').length); }
 
   // R) Pedido de avaliação: 3ª partida mostra; "Mais tarde" volta após mais 10; "não exibir" encerra
   rateStore = undefined; { const c = doc.getElementById('cpp-rate'); if (c) c.remove(); }

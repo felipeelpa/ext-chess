@@ -73,7 +73,7 @@
         get defensive() { return tr('style.hint.defensive'); },
         get auto() { return tr('style.hint.auto'); }
     };
-    const DEFAULT_SETTINGS = { depth: 12, pinned: true, style: 'auto' };
+    const DEFAULT_SETTINGS = { depth: 12, pinned: true, style: 'auto', hints: true };
     let settings = { ...DEFAULT_SETTINGS };
 
     function sanitizeSettings(s) {
@@ -82,6 +82,7 @@
         return {
             depth: d === 0 ? 0 : Math.min(MAX_DEPTH, Math.max(MIN_DEPTH, d || DEFAULT_SETTINGS.depth)),   // 0 = automática
             pinned: s.pinned !== false,   // fixo na lateral (padrão) ou solto
+            hints: s.hints !== false,     // setas do tabuleiro ligadas ou desligadas
             style: STYLE_OPTIONS.some(p => p.value === s.style) ? s.style : DEFAULT_SETTINGS.style
         };
     }
@@ -1496,7 +1497,7 @@
     function highlightAnalysisMoves(lines) {
         if (holdingPiece) { arrowsDirty = true; return; }
         document.querySelectorAll('.cpp-best-move-arrow').forEach(el => el.remove());
-        if (!lines || lines.length === 0) return;
+        if (!settings.hints || !lines || lines.length === 0) return;
 
         const board = mainBoard();
         if (!board) return;
@@ -1612,6 +1613,10 @@
                     <button class="cpp-btn cpp-close" title="${tr('u.close')}">×</button>
                 </div>
             </div>
+            <div class="cpp-hints-row">
+                <span class="cpp-hints-state" id="cpp-hints-state"></span>
+                <button type="button" class="cpp-switch" id="cpp-hints-switch" role="switch" aria-checked="true" aria-label="${tr('u.arrowsSwitch')}" title="${tr('u.arrowsSwitch')}"><span class="cpp-switch-knob"></span></button>
+            </div>
             <div class="cpp-body">
             <!-- Barra de avaliação (fica visível mesmo com o painel minimizado) -->
             <div class="cpp-evalbar" id="cpp-evalbar">
@@ -1696,6 +1701,8 @@
         panel.querySelector('.cpp-close').addEventListener('click', () => { panelClosedByUser = true; destroyPanel(); });
 
         panel.querySelector('#cpp-review-btn').addEventListener('click', () => runReview());
+        panel.querySelector('#cpp-hints-switch').addEventListener('click', () => setHints(!settings.hints));
+        syncHintsUI();
 
         // O painel sempre abre minimizado; o usuário expande se quiser
         panel.classList.add('cpp-minimized');
@@ -1791,6 +1798,7 @@
     function syncSettingsUI() {
         const panel = document.getElementById('chess-position-panel');
         if (!panel) return;
+        syncHintsUI();
         const depthSelect = panel.querySelector('#cpp-depth-select');
         const hint = panel.querySelector('#cpp-depth-hint');
 
@@ -1806,6 +1814,30 @@
     }
 
     // Remove o painel e tudo que ele deixou rodando (intervalos, listeners, setas, estado).
+    // ============= SETAS LIGADAS / DESLIGADAS =============
+    // Desligadas: só as setas somem do tabuleiro. Barra de avaliação, marcações e motor continuam normais.
+    function syncHintsUI() {
+        const panel = document.getElementById('chess-position-panel');
+        if (!panel) return;
+        panel.classList.toggle('cpp-hints-off', !settings.hints);
+        const sw = panel.querySelector('#cpp-hints-switch');
+        if (sw) sw.setAttribute('aria-checked', settings.hints ? 'true' : 'false');
+        const st = panel.querySelector('#cpp-hints-state');
+        if (st) st.textContent = tr(settings.hints ? 'u.on' : 'u.off');
+    }
+
+    function redrawArrows() {
+        if (lastPlan) highlightAnalysisMoves(planArrowLines(lastPlan));
+        else if (currentLines.length > 0) highlightAnalysisMoves(currentLines);
+    }
+
+    function setHints(on) {
+        settings.hints = !!on;
+        saveSettings();
+        syncHintsUI();
+        if (on) redrawArrows(); else highlightAnalysisMoves([]);
+    }
+
     function destroyPanel() {
         if (autoAnalyzeInterval) { clearInterval(autoAnalyzeInterval); autoAnalyzeInterval = null; }
         if (panelUpdateInterval) { clearInterval(panelUpdateInterval); panelUpdateInterval = null; }
@@ -1849,37 +1881,31 @@
         return Math.min(218, boardLeft - 40);
     }
 
-    // Onde começa o maior vão vazio entre os itens da barra lateral (entre o menu de cima e o de baixo,
-    // como "Pesquisar" e o perfil). O painel entra ali, sem tapar nenhum botão do site.
-    // shortcut: acha o vão pela posição dos links/botões, não pelo nome deles; vão menor que 120 px = não usa
-    function sidebarGapTop() {
+    // Posição e largura do painel recolhido: dentro da lateral, logo abaixo do menu
+    // O painel recolhido fica logo abaixo do item "Mais" do menu (o último item fixo em todas as páginas).
+    // shortcut: acha o "Mais" pelo texto (7 idiomas do site); se não achar, usa uma altura fixa.
+    const DOCK_TOP = 290;   // px do topo da janela quando o "Mais" não é encontrado
+    const MORE_LABEL = /^(mais|more|más|plus|ещё|еще|altro|更多)$/i;
+    function menuMoreBottom() {
         const sb = findSidebar();
         if (!sb) return null;
-        const sbr = sb.getBoundingClientRect();
-        const right = sbr.right;
-        // Só conta o que aparece de verdade: o menu "Mais" fechado mantém os itens com posição (invisíveis) e o
-        // link "pular para o conteúdo" fica fora da tela; ambos fariam o vão começar mais embaixo.
-        const itens = Array.from(sb.querySelectorAll('a, button, [role="button"]'))
-            .filter(el => !el.closest('#chess-position-panel'))
-            .filter(el => !el.checkVisibility || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
-            .map(el => el.getBoundingClientRect())
-            .filter(r => r.width > 0 && r.height > 0 && r.left >= sbr.left - 4 && r.right <= right + 4)
-            .sort((a, b) => a.top - b.top);
-        let melhor = 0, topo = null, ate = -Infinity;
-        for (const r of itens) {
-            if (ate > -Infinity && r.top - ate > melhor) { melhor = r.top - ate; topo = ate; }
-            ate = Math.max(ate, r.bottom);
+        let best = null;
+        for (const el of sb.querySelectorAll('a, button, [role="button"], li, span, div')) {
+            if (el.closest('#chess-position-panel') || el.children.length > 2) continue;
+            if (!MORE_LABEL.test((el.textContent || '').trim())) continue;
+            const row = el.closest('a, button, [role="button"], li') || el;
+            const r = row.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && (!best || r.bottom < best)) best = r.bottom;
         }
-        return melhor >= 120 ? topo : null;
+        return best;
     }
-
-    // Posição e largura do painel recolhido: dentro da lateral, logo abaixo do menu
     function layoutDock(panel) {
         const right = sidebarRight();
         const width = Math.max(130, Math.round(right - 16));
         const vh = window.innerHeight || 800;
-        const gap = sidebarGapTop();
-        const top = gap !== null ? Math.round(gap + 8) : Math.max(360, Math.min(Math.round(vh * 0.45), vh - 190));
+        // Ancorado no "Mais": é o mesmo em todas as páginas (o que vem depois dele, como promoções, muda)
+        const more = menuMoreBottom();
+        const top = Math.min(more !== null ? Math.round(more + 10) : DOCK_TOP, Math.max(200, vh - 280));
         panel.style.left = '8px';
         panel.style.top = top + 'px';
         panel.style.right = 'auto';

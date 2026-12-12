@@ -638,3 +638,40 @@
 }
 #chess-position-panel .cpp-coffee svg { flex: none; width: 16px; height: 16px; }
 #chess-position-panel .cpp-coffee span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* ============= INTERRUPTOR DAS SETAS (fixo, logo abaixo do cabeçalho) ============= */
+.cpp-hints-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 6px 12px;
+    background: #202020;
+    border-bottom: 1px solid #2c2c2c;
+    user-select: none;
+}
+.cpp-hints-state { font-size: 12px; font-weight: 600; color: #3fb950; margin-right: 8px; }
+#chess-position-panel.cpp-hints-off .cpp-hints-state { color: #9a9a9a; }
+.cpp-switch {
+    flex: none;
+    position: relative;
+    width: 38px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: #2ea043;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+.cpp-switch[aria-checked="false"] { background: #555; }
+.cpp-switch-knob {
+    position: absolute;
+    top: 2px;
+    left: 20px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    transition: left 0.15s ease;
+}
+.cpp-switch[aria-checked="false"] .cpp-switch-knob { left: 2px; }

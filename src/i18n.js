@@ -60,6 +60,9 @@
             "Si l'extension vous est utile, un don volontaire en Bitcoin (ou Pix, au Brésil) aide à la maintenir. Merci !",
             "Se l'estensione ti è utile, una donazione volontaria in Bitcoin (o Pix, in Brasile) aiuta a mantenerla. Grazie!"],
         'd.address': ['Endereço Bitcoin (BTC)', 'Bitcoin (BTC) address', 'Адрес Bitcoin (BTC)', '比特币 (BTC) 地址', 'Dirección Bitcoin (BTC)', 'Adresse Bitcoin (BTC)', 'Indirizzo Bitcoin (BTC)'],
+        'u.on': ['Ligado', 'On', 'Вкл', '开', 'Activado', 'Activé', 'Attivo'],
+        'u.off': ['Desligado', 'Off', 'Выкл', '关', 'Desactivado', 'Désactivé', 'Disattivo'],
+        'u.arrowsSwitch': ['Setas ligadas/desligadas', 'Arrows on/off', 'Стрелки вкл/выкл', '箭头 开/关', 'Flechas activadas/desactivadas', 'Flèches activées/désactivées', 'Frecce attive/disattivate'],
         'd.pix': ['Pix (Brasil)', 'Pix (Brazil)', 'Pix (Бразилия)', 'Pix（巴西）', 'Pix (Brasil)', 'Pix (Brésil)', 'Pix (Brasile)'],
         'd.pixHint': [
             'Aponte a câmera do app do seu banco para o QR Code, ou use o Pix copia e cola.',
